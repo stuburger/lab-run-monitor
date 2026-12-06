@@ -118,7 +118,7 @@ New tests do the same. Revisit if a case cannot be derived.
 ## State layer (`web/src/lib/runState.ts`)
 
 ### O5. When the browser sees a seq missing from the stream, should it wait, write the seq off and show a gap, or reconnect from the last unbroken seq so the buffer can fill the hole?
-**Proposed.**
+**Accepted 2026-12-06.** Option 2: reconnect from the last unbroken seq.
 - Context: test "when a sequence number never arrives": a fold with seq 11
   missing must not be `live`, and later events must still land.
   `applyMessage` is pure and synchronous, so no rule can use a clock.
@@ -147,11 +147,18 @@ New tests do the same. Revisit if a case cannot be derived.
   note naming it; `selectResumeFrom` returns the highest seq with nothing
   missing below it, so any reconnect asks the buffer for the hole. Not done:
   forcing that reconnect (`socket.ts`). Still open.
+- Implemented 2026-12-06: `selectMissingSeq` names the seq once `HOLE_AFTER`
+  later seqs have arrived without it; `RunPage` then calls the new
+  `socket.reconnect()` once per missing seq (so a seq the network keeps losing
+  cannot cycle the socket forever). `reconnect` detaches the old socket's
+  handlers and opens a new one at once rather than waiting for its close.
+- Tests: `runState.connection.test.ts` ("fetching a missing seq").
 
 ### O6. While a seq is missing, which `ConnectionStatus` does the screen report: `gap`, `stale`, or a new fifth status?
-**Proposed.** Follows O5. Recovering → `stale` while reconnecting (the screen
-is briefly not being updated, which is what `stale` means); `gap` only if the
-server says so. Writing off → `gap` with a `note` naming the seq.
+**Accepted 2026-12-06.** Follows O5: `stale` while reconnecting to fetch it,
+with a note naming the seq; `gap` only when the server sends a gap frame.
+Missing outranks a closed socket (the reconnect closes it on purpose).
+- Tests: `runState.connection.test.ts`.
 
 ### O7. Should `runState` update attempts in place as each event arrives, or keep every event by seq and rebuild attempts from that log?
 **Accepted 2026-12-06.** Option 2: keep the log.
@@ -169,7 +176,7 @@ server says so. Writing off → `gap` with a `note` naming the seq.
 - Tests: the provided suite (17), `runState.history.test.ts`.
 
 ### O8. When a snapshot is older than events already applied, or ahead of its own seq, which wins?
-**Implemented, not yet accepted.** Changed by the provided tests.
+**Accepted 2026-12-06** as implemented. Changed by the provided tests.
 - The recommendation was "replay every event on top of the snapshot". The
   provided test "events already covered by the snapshot are ignored"
   rejects that: replaying events at or below the snapshot's seq changes
@@ -193,7 +200,16 @@ server says so. Writing off → `gap` with a `note` naming the seq.
 - Tests: `runState.history.test.ts` ("an event for an attempt never seen").
 
 ### O10. After a gap, should the browser refetch the snapshot to repair the latest attempt of each step, knowing it cannot restore attempts replaced inside the gap?
-**Proposed.** Yes, and keep status `gap`. Depends on O8 not erasing attempts.
+**Accepted 2026-12-06.** Yes; status stays `gap`.
+- Implemented: `RunPage` fetches the snapshot when a gap frame arrives and
+  applies it (O8 merges it without erasing older attempts).
+- Seen live with `SOCKET_KILL_MS=2500 SOCKET_REJECT_MS=6000
+  REPLAY_BUFFER_SIZE=2`: the run ends `completed` with all seven bars done,
+  and the gap banner stays.
+- Known limit: an attempt replaced inside the gap whose start was seen but
+  whose end was not stays drawn as running (the snapshot holds only the
+  attempt that replaced it). O11 territory.
+- Tests: `runState.connection.test.ts` ("snapshot refetch after a gap").
 
 ---
 
@@ -274,3 +290,23 @@ Seen in the same live run: `fill_reagent_plate` striped across `combine` on
 the liquid handler; two steps entirely inside the gap have no bar. This is
 the case O10 (refetch the snapshot) and O11 (how to draw unknown time) exist
 for. Not fixed.
+
+### F4. Reordered events leaked between runs
+Found 2026-12-06 with `REORDER_PCT=30`: run 3's socket received seq 24 of
+run 2. `writeWithChaos` kept held events on `Server`, shared by every socket
+and run, unlocked (also a data race). Fixed: chaos state is per connection
+(`chaos` in `ws.go`). Defence in depth: `applyEvent` ignores events whose
+`run_id` is not the snapshot's run.
+
+### F5. A client-initiated close never completed
+`serveWS` never read from the socket, so a browser's `ws.close()` waited for
+a close reply that never came, and O5's reconnect stalled. Fixed: `serveWS`
+calls `conn.CloseRead`; only the `SOCKET_KILL_MS` timer, not a client
+leaving, starts the `SOCKET_REJECT_MS` window.
+
+### F6. An event held at the end of a run was never sent
+A reordered event waits for the next event to release it; at the end of a
+run there is none, so the last events (often `run.completed`) never arrive.
+The client cannot detect this: it does not know a later seq exists, so the
+screen said `running` and `live` forever. Fixed: a held event is released
+after at most 200 ms (`maxHold`). A network delivers late, not never.
