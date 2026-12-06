@@ -30,6 +30,18 @@ type StepError struct {
 	Context    map[string]any `json:"context,omitempty"`
 }
 
+// GapFrame is sent on the socket, before the backlog, when a client resumes
+// from a position the buffer no longer holds. It is not an event: it has no
+// seq and its type is not an event type. Events From+1 to Earliest-1 happened
+// and cannot be replayed.
+type GapFrame struct {
+	Type     string `json:"type"`     // always FrameGap
+	From     uint64 `json:"from"`     // the resume_from the client asked for
+	Earliest uint64 `json:"earliest"` // the oldest seq that follows on this socket
+}
+
+const FrameGap = "gap"
+
 const (
 	EventStepDispatched = "step.dispatched"
 	EventStepRefused    = "step.refused"

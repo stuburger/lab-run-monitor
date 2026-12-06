@@ -22,12 +22,20 @@ export async function fetchSnapshot(id: string): Promise<Snapshot> {
   return (await r.json()) as Snapshot
 }
 
+/**
+ * Ask for a failed step to run again. `attempt` is the attempt that failed:
+ * sending it makes the request safe to repeat (a second identical call gets
+ * the same 202). 202 means accepted, not done -- the stream confirms it.
+ */
 export async function retryStep(
   runId: string,
   stepId: string,
+  attempt: number,
 ): Promise<Response> {
   return fetch(`${BASE}/runs/${runId}/steps/${stepId}/retry`, {
     method: 'POST',
+    headers: { 'Content-Type': 'application/json' },
+    body: JSON.stringify({ attempt }),
   })
 }
 

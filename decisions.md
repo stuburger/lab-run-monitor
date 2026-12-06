@@ -1,0 +1,276 @@
+# Decision records
+
+One record per decision, in ADR form: the question, its context, the options,
+what was decided (or is recommended), and what follows from it. `NOTES.md` is
+curated from this before submission. The same records, with diagrams and
+screen states, are in the reference artifact:
+https://claude.ai/artifact/VpN1cUfqqmoqbxaBrZXh4g
+
+IDs: **P** = how the work is done, **O** = design. Status is **Accepted** or
+**Proposed** (recommended, not yet decided). Earlier drafts used D1–D8:
+D1–D4 are now P1–P4, D5 is O1, D6 is O2, D7 is O12, and D8 (tests written
+before `stream.go`) is folded into O1 and O2.
+
+---
+
+## Process
+
+### P1. Which simulator: Go or Python?
+**Accepted 2026-12-02.** Go. Some prior Go experience (Pulumi), and
+production runs Go and Python behind the contracts, so either is relevant.
+
+### P2. Write code first, or map the data flow first?
+**Accepted 2026-12-02.** Map it first: the reference artifact draws every
+screen state from the fixture and links it to sequence diagrams. The brief is
+about what the screen may honestly claim, which depends on knowing which
+events produce which screen.
+
+### P3. Should a run be startable from a template (clean, incubator fails, not retryable) for smoke testing?
+**Accepted 2026-12-06.** No. `FAIL_STEP` and the chaos knobs are read once
+per process, so templates mean changing `POST /runs` and the engine for a
+debugging aid. Restarting the simulator with a knob does the same job.
+
+### P4. Do the new tests need new recorded fixtures?
+**Accepted 2026-12-06.** No, not for now. The provided tests derive variants
+from `run-with-retry.json` by transformation (`scramble()`, `filter`, `map`).
+New tests do the same. Revisit if a case cannot be derived.
+
+---
+
+## Stream (`simulator/stream.go`, `ws.go`)
+
+### O1. When the replay buffer is full, should `Publish` evict the oldest event, grow the buffer, or wait for room?
+**Accepted 2026-12-06.**
+- Context: `stream.go:37`, "deciding what happens when it fills is part of
+  the exercise".
+- Decision: a circular buffer that evicts the oldest event. A resume is a gap
+  when `resumeFrom + 1` is older than the oldest event held.
+- Rejected: growing without bound (memory grows with the run); waiting for
+  room (stops the engine).
+- Consequences: a gap is possible on any reconnect that outlasts the buffer. A
+  snapshot does not stand in for evicted events: it restores the latest
+  attempt per step, not history. Attempts replaced inside a gap, and
+  refusals, are lost for good, so the gap has to be shown to the user.
+- Implemented 2026-12-06 in `stream.go`: a fixed `[]Event` with `start` and
+  `n`; `lastSeq` is the watermark. `bufSize < 1` is treated as 1. A caller
+  already at or past `lastSeq` gets no backlog and no gap.
+- Tests: `TestBufferKeepsTheMostRecent`, `TestSubscribeDuringPublishLosesNothing`
+  (`stream_test.go`), provided `TestSeqIsAssignedAndMonotonic`,
+  `TestResumeReturnsExactlyTheGap`, `TestEvictedCursorReportsGap`. Passing
+  under `-race`, 30 repeated runs.
+
+### O2. When a subscriber's channel is full because its socket is not reading, should `Publish` drop its events, queue them without limit, or disconnect it so it resumes?
+**Accepted 2026-12-06.**
+- Context: `stream_test.go:79`, "more than one defensible answer. Blocking is
+  not one of them." The starter drops silently, which leaves a hole the
+  subscriber cannot see.
+- Decision: close its channel and remove it from `subs`. `serveWS` sees the
+  channel closed and drops the socket; the client reconnects with
+  `resume_from` and gets the backlog, or a gap.
+- Rejected: an unbounded queue per subscriber (memory). Not chosen but named
+  for `NOTES.md` as the approach at scale: subscribers that read from the
+  buffer at their own position, as JetStream consumers do.
+- Consequences: reuses the resume path that already has to exist. Few readers
+  per run (a tab, perhaps a script), so mass reconnects are not a concern.
+  `cancel` must tolerate a channel the stream already closed.
+- Implemented 2026-12-06. Detail settled while implementing: each
+  subscriber channel holds `max(bufSize, 256)` events. At least `bufSize`, so
+  a subscriber is never dropped while the buffer could still replay what it
+  is missing. At least 256, so a tiny buffer (`REPLAY_BUFFER_SIZE=2`) does not
+  disconnect healthy viewers on every burst of events from one tick.
+- Tests: `TestStalledSubscriberIsClosed` (rewritten to be deterministic: the
+  healthy subscriber is drained after each publish), provided
+  `TestOneStalledViewerDoesNotBreakTheRun`. Passing.
+
+### O3. When a client asks to resume from a seq the buffer no longer holds, how does the server tell it: a frame on the open socket, a close code, or a refused upgrade?
+**Accepted 2026-12-06.**
+- Context: `ws.go:57` TASK 4, "the shape is yours". The vitest tests already
+  send `{type: 'gap', from, earliest}` into `applyMessage`.
+- Decision: one JSON frame, written before the backlog:
+  `{"type":"gap","from":<resumeFrom>,"earliest":<oldest seq held>}`. Then the
+  backlog, then live.
+- Rejected: a close code (the client loses what the buffer still holds and
+  has to reconnect anyway); HTTP 410 before the upgrade (same, plus no
+  socket).
+- Consequences: the frame has a `type` no event uses and no `seq`, so a
+  client, or an integrator, can tell it from an event and from a clean
+  resume. It becomes part of the event contract in `events.go` and `types.ts`.
+- Implemented 2026-12-06: `GapFrame` and `FrameGap` in `events.go`, written
+  by `serveWS` through a new `writeFrame`. `earliest` is the first backlog
+  seq, or `Watermark()+1` if the backlog is empty.
+- Tests: `ws_test.go` — gap frame first then the backlog, no gap frame on a
+  clean resume. Passing. The vitest gap tests wait on `runState.ts`.
+
+### O4. Is a first connection with `resume_from=0` a gap when seq 1 has already been evicted, and should the browser connect before or after the snapshot is applied?
+**Accepted 2026-12-06.**
+- Context: `RunPage` starts `fetchSnapshot` and `connect` together, so the
+  first `resume_from` is usually 0.
+- Decision: yes, 0 is a position like any other: a gap if seq 1 is gone. And
+  `RunPage` connects only after the snapshot is applied, so the first
+  `resume_from` is the snapshot's seq and that gap rarely happens.
+- Consequences: changes provided code (`RunPage.tsx`). Implemented
+  2026-12-06: `RunPage` fetches the snapshot (retrying with backoff on
+  failure), applies it to `stateRef` synchronously, then connects.
+- Tests: `TestResumeFromZeroAfterEvictionIsAGap` (`ws_test.go`). Passing.
+
+---
+
+## State layer (`web/src/lib/runState.ts`)
+
+### O5. When the browser sees a seq missing from the stream, should it wait, write the seq off and show a gap, or reconnect from the last unbroken seq so the buffer can fill the hole?
+**Proposed.**
+- Context: test "when a sequence number never arrives": a fold with seq 11
+  missing must not be `live`, and later events must still land.
+  `applyMessage` is pure and synchronous, so no rule can use a clock.
+- Where holes come from: a single WebSocket runs over TCP and never reorders
+  or loses within a connection. With O2, the stream no longer drops silently.
+  So in this system the only source of a hole is the simulated chaos
+  (`writeWithChaos` holding an event that is never released).
+- Options:
+  1. Write off after N later seqs, show `gap`. Simple. A false, permanent
+     alarm whenever the event was only late; N has no right value (at
+     `REORDER_PCT=30` displacement averages about 3 with no upper limit).
+  2. Reconnect from the last unbroken seq after N later seqs. The buffer
+     fills the hole, or the server sends a gap frame, so the server decides.
+  3. Wait indefinitely. Fails the test.
+- Recommendation: option 2.
+- Is it better UX? For the record, yes: the screen ends up correct, and the
+  red `gap` banner only appears when history is really lost. A permanent
+  alarm for something recoverable erodes trust in the banner. The costs:
+  the screen shows `stale` for the length of a reconnect (about 250 ms), and
+  under heavy reordering a small N makes that flicker. Mitigations: an N
+  larger than typical reordering, and `Banner` showing `stale` only after a
+  short delay. Also a change to provided code (`socket.ts` needs a way to
+  force a reconnect).
+- Partly implemented 2026-12-06 (needed by the provided test): a seq missing
+  while `HOLE_AFTER` (8) later seqs arrive makes the status `stale` with a
+  note naming it; `selectResumeFrom` returns the highest seq with nothing
+  missing below it, so any reconnect asks the buffer for the hole. Not done:
+  forcing that reconnect (`socket.ts`). Still open.
+
+### O6. While a seq is missing, which `ConnectionStatus` does the screen report: `gap`, `stale`, or a new fifth status?
+**Proposed.** Follows O5. Recovering → `stale` while reconnecting (the screen
+is briefly not being updated, which is what `stale` means); `gap` only if the
+server says so. Writing off → `gap` with a `note` naming the seq.
+
+### O7. Should `runState` update attempts in place as each event arrives, or keep every event by seq and rebuild attempts from that log?
+**Accepted 2026-12-06.** Option 2: keep the log.
+- Why: order-independence and duplicate handling are structural; the full
+  log is available for debugging; it keeps options open (replay, an event
+  view, a debug export) without changing the state shape.
+- Implemented: `RunState` holds `base` (newest snapshot), `events`
+  (`Map<seq, LabEvent>`), `contiguous`, `maxSeen`, `gap`, `transport`.
+  Attempts and run status are derived by selectors, cached per state object
+  in a `WeakMap` (state is never mutated, so the cache is safe; `RunPage`
+  re-renders every 250 ms).
+- Consequences: each event copies the map, O(n) per event. Fine for a run of
+  tens of events; a run lasting months needs a persistent map or compaction
+  below the snapshot seq. For `NOTES.md` under "where it breaks".
+- Tests: the provided suite (17), `runState.history.test.ts`.
+
+### O8. When a snapshot is older than events already applied, or ahead of its own seq, which wins?
+**Implemented, not yet accepted.** Changed by the provided tests.
+- The recommendation was "replay every event on top of the snapshot". The
+  provided test "events already covered by the snapshot are ignored"
+  rejects that: replaying events at or below the snapshot's seq changes
+  `refused` flags the snapshot does not carry, so the two folds differ.
+- Implemented instead: the newest snapshot by seq wins; an older one is a
+  no-op. Events at or below its seq are kept in the log but not applied,
+  with one exception: an attempt older than the one the snapshot holds for
+  that step (a failed attempt that was retried) is taken from the log,
+  because the snapshot's one-row-per-step shape cannot represent it. Run
+  status comes from the snapshot, then from events above its seq.
+- Snapshot rows with status `pending` are skipped: not yet dispatched, or a
+  claimed retry whose failure the server has already cleared.
+- Tests: provided snapshot tests; `runState.history.test.ts` (older snapshot
+  is a no-op, failed attempt kept from the log, run status, resume position).
+
+### O9. When an event arrives for an attempt the browser has never seen (e.g. `step.finished` with no `step.started`), does `runState` create the attempt, drop the event, or mark the record incomplete?
+**Accepted 2026-12-06.** Create it from what arrived; missing fields null.
+- Implemented in `merge()`. Status only moves forward, so a late
+  `step.started` fills in the start without undoing the finish.
+- Consequence: `Timeline` draws a finish-only attempt as a 3px bar.
+- Tests: `runState.history.test.ts` ("an event for an attempt never seen").
+
+### O10. After a gap, should the browser refetch the snapshot to repair the latest attempt of each step, knowing it cannot restore attempts replaced inside the gap?
+**Proposed.** Yes, and keep status `gap`. Depends on O8 not erasing attempts.
+
+---
+
+## Screen (Problem 2 and `Timeline`)
+
+### O11. While the connection is stale or after a gap, should running bars keep growing to `now`, stop at the last moment the browser knew about, or keep growing in a different style?
+**Proposed.** Decide in the Problem 2 pass. The third option says the most
+without guessing an end.
+
+### O12. What does `POST …/retry` return for each case, and how does a repeated call stay safe without storing idempotency keys?
+**Accepted 2026-12-06.**
+- Context: `retry.go:42`, everything unspecified. Two callers: a scientist's
+  button and an integrator's script.
+- Decision: idempotent by attempt.
+  - Optional body `{"attempt": n}`, the attempt the caller saw fail. Omitted
+    means the current attempt (keeps the provided test, which posts no body,
+    passing); only a request that names its attempt is safe to repeat.
+  - `ClaimRetry(stepID, seen)` compares `seen` with the step's own `Attempt`
+    and `Status` inside `Run.Mu`. The engine increments `Attempt` on dispatch,
+    so a claimed step reads `seen` while pending and `seen+1` once dispatched.
+  - 202 `{run_id, step_id, next_attempt, status}` for claimed now or already
+    claimed (same body). Accepted, not done: the stream confirms it.
+  - 400 `bad_request` / `bad_attempt`; 404 `unknown_step`; 409 `not_failed`,
+    `not_retryable`, `stale_attempt`. Every refusal is
+    `{error, message, step}`; `step` carries the instrument's `StepError`.
+  - `Retryable` is checked inside the lock (the provided `ClaimRetry` ignored
+    it). Unknown JSON fields are refused.
+- Consequences: `ClaimRetry` returns a `Claim` struct; `api.ts` `retryStep`
+  sends `attempt`.
+- Tests: `retry_test.go` (contract table, instrument error on refusal, 50
+  concurrent callers claim once). Passing.
+
+### O13. After a retry the server's run status stays `blocked` until `completed`. Should the screen show `blocked`, infer `running` from the next dispatch, or should the engine publish a new event?
+**Proposed.** Infer it in the client. Name the new event in `NOTES.md`
+question 4 as a contract change to make before an integrator builds on it.
+
+### O14. Before any run exists the banner says "Connecting to the run." Should the screen show nothing until there is a run id?
+**Accepted 2026-12-06.** `RunPage` renders `<Banner>` only when there is a
+`runId`. Asked alongside: which other states should the screen represent?
+Implemented in `selectConnection`, most serious first:
+- `gap` — part of the run can never be replayed. Sticky. The note names the
+  lost seqs; if the socket is also closed, the note says so too.
+- `stale`, socket closed — "not being updated"; after `run.completed`, "the
+  run had completed, so this record is final" (status stays `stale`: the
+  provided test requires it).
+- `stale`, seq missing on an open socket — note names the missing seq (O5/O6,
+  provisional: see O5).
+- `connecting` — nothing heard yet.
+- `live`.
+- Not represented, noted: a run the server no longer knows (404 after a
+  simulator restart) reconnects forever; unrecognised frames are ignored.
+- Tests: `runState.connection.test.ts`.
+
+### O15. Between a 202 from the retry endpoint and the `step.dispatched` that confirms it, what does the screen show, and what if the dispatch never comes?
+**Proposed.** Mark the step "retry requested", keyed by `next_attempt`, and
+disable the control until that dispatch arrives. Say so if it does not
+arrive within a set time.
+
+### O16. Where do failures live on screen, which are still actionable after a retry, and what does the screen offer instead of a button when `retryable` is false?
+**Proposed.** Open. The core of Problem 2.
+
+---
+
+## Found while implementing
+
+### F1. A second "Start a run" on the same page kept the first run's state
+Found 2026-12-06. The provided `RunPage` never reset state. With a log keyed
+by seq, run 2's events (seq 1…) would all be discarded as duplicates of run
+1. Fixed: the effect resets state when `runId` changes.
+
+### F2. A gap and a closed socket at once showed only the gap
+Found 2026-12-06, in a live run with `SOCKET_KILL_MS=2500
+SOCKET_REJECT_MS=6000 REPLAY_BUFFER_SIZE=2`. Fixed: the gap note adds
+"Disconnected again: not being updated" while the socket is closed.
+
+### F3. After a real gap, bars whose end was lost run on forever and overlap
+Seen in the same live run: `fill_reagent_plate` striped across `combine` on
+the liquid handler; two steps entirely inside the gap have no bar. This is
+the case O10 (refetch the snapshot) and O11 (how to draw unknown time) exist
+for. Not fixed.

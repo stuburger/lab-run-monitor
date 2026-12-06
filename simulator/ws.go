@@ -53,19 +53,18 @@ func (s *Server) serveWS(w http.ResponseWriter, req *http.Request) {
 	}
 
 	if gap {
-		// -------------------------------------------------------------------
-		// TASK 4. The client asked to resume from a position the buffer no
-		// longer holds, so some of the run happened and nobody can replay it.
-		//
-		// Sending nothing here is the same as pretending it did not happen:
-		// the socket simply goes live, the client carries on from the next
-		// event, and a failure and its retry are missing from the timeline
-		// with nothing to say so. It looks correct and it is not.
-		//
-		// Decide what the client is told, and make sure the client can tell
-		// this apart from a clean resume. The shape is yours.
-		// -------------------------------------------------------------------
-		_ = gap
+		// TASK 4 (decisions.md O3). The client asked to resume from a position
+		// the buffer no longer holds: some of the run happened and nobody can
+		// replay it. Say so in one frame before the backlog, then carry on with
+		// what the buffer does hold. The frame has a type no event uses and no
+		// seq, so a client can tell it from an event and from a clean resume.
+		earliest := stream.Watermark() + 1
+		if len(backlog) > 0 {
+			earliest = backlog[0].Seq
+		}
+		if err := writeFrame(ctx, conn, GapFrame{Type: FrameGap, From: resumeFrom, Earliest: earliest}); err != nil {
+			return
+		}
 	}
 
 	for _, e := range backlog {
@@ -122,7 +121,11 @@ func (s *Server) writeWithChaos(ctx context.Context, conn *websocket.Conn, e Eve
 }
 
 func writeEvent(ctx context.Context, conn *websocket.Conn, e Event) error {
-	b, err := json.Marshal(e)
+	return writeFrame(ctx, conn, e)
+}
+
+func writeFrame(ctx context.Context, conn *websocket.Conn, v any) error {
+	b, err := json.Marshal(v)
 	if err != nil {
 		return err
 	}

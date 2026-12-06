@@ -32,20 +32,38 @@ export function RunPage() {
 
   useEffect(() => {
     if (!runId) return
+    // A new run starts from nothing. Its seqs restart at 1, so keeping the
+    // previous run's log would make every new event look like a duplicate.
+    stateRef.current = createRunState()
+    setState(stateRef.current)
     const alive = { current: true }
+    let close = () => {}
     void (async () => {
-      // Snapshot first, then subscribe from where the snapshot sits. That is
-      // what selectResumeFrom is for.
-      const snap = await fetchSnapshot(runId)
-      if (!alive.current) return
-      setState((s) => applySnapshot(s, snap))
+      // Snapshot first, then subscribe from where the snapshot sits
+      // (decisions.md O4). Connecting in parallel made the first resume_from
+      // 0, which a long run's buffer can no longer serve. A failed fetch is
+      // retried: the banner says "connecting" until it succeeds.
+      let snap
+      for (let wait = 250; alive.current; wait = Math.min(wait * 2, 4000)) {
+        try {
+          snap = await fetchSnapshot(runId)
+          break
+        } catch {
+          await new Promise((r) => setTimeout(r, wait))
+        }
+      }
+      if (!alive.current || !snap) return
+      // Update the ref now, not on the next render: connect() asks
+      // selectResumeFrom synchronously.
+      stateRef.current = applySnapshot(stateRef.current, snap)
+      setState(stateRef.current)
+      close = connect(runId, {
+        resumeFrom: () => selectResumeFrom(stateRef.current),
+        onMessage: (msg) => setState((s) => applyMessage(s, msg)),
+        onOpen: () => setState((s) => applyTransport(s, 'open')),
+        onClose: () => setState((s) => applyTransport(s, 'closed')),
+      })
     })()
-    const close = connect(runId, {
-      resumeFrom: () => selectResumeFrom(stateRef.current),
-      onMessage: (msg) => setState((s) => applyMessage(s, msg)),
-      onOpen: () => setState((s) => applyTransport(s, 'open')),
-      onClose: () => setState((s) => applyTransport(s, 'closed')),
-    })
     return () => {
       alive.current = false
       close()
@@ -83,7 +101,8 @@ export function RunPage() {
         </button>
       </header>
 
-      <Banner connection={selectConnection(state)} />
+      {/* No run, nothing to be connected to (decisions.md O14). */}
+      {runId && <Banner connection={selectConnection(state)} />}
 
       <Timeline tracks={tracks} now={now} t0={t0} />
     </div>

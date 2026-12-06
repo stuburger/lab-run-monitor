@@ -215,3 +215,147 @@ func recv(t *testing.T, ch <-chan Event) Event {
 		return Event{}
 	}
 }
+
+// ---------------------------------------------------------------------------
+// Buffer and subscriber decisions. See decisions.md D5, D6, D8.
+// ---------------------------------------------------------------------------
+
+// D5: the buffer keeps the most recent bufSize events and evicts the oldest.
+func TestBufferKeepsTheMostRecent(t *testing.T) {
+	st := NewStream(4)
+	for i := 0; i < 10; i++ {
+		st.Publish(Event{RunID: "r-1", Type: EventStepStarted})
+	}
+	if w := st.Watermark(); w != 10 {
+		t.Fatalf("watermark %d, want 10", w)
+	}
+
+	cases := []struct {
+		resumeFrom  uint64
+		wantBacklog []uint64
+		wantGap     bool
+	}{
+		{resumeFrom: 10, wantBacklog: nil, wantGap: false},                  // up to date
+		{resumeFrom: 6, wantBacklog: []uint64{7, 8, 9, 10}, wantGap: false}, // exactly the oldest held
+		{resumeFrom: 5, wantGap: true},                                      // needs 6, oldest held is 7
+		{resumeFrom: 1, wantGap: true},
+	}
+	for _, tc := range cases {
+		backlog, _, gap, cancel := st.Subscribe(tc.resumeFrom)
+		cancel()
+		if gap != tc.wantGap {
+			t.Errorf("resume from %d: gap %v, want %v", tc.resumeFrom, gap, tc.wantGap)
+		}
+		if tc.wantGap {
+			continue
+		}
+		if len(backlog) != len(tc.wantBacklog) {
+			t.Errorf("resume from %d: backlog %d events, want %v", tc.resumeFrom, len(backlog), tc.wantBacklog)
+			continue
+		}
+		for i, e := range backlog {
+			if e.Seq != tc.wantBacklog[i] {
+				t.Errorf("resume from %d: backlog[%d] is seq %d, want %d", tc.resumeFrom, i, e.Seq, tc.wantBacklog[i])
+			}
+		}
+	}
+}
+
+// Subscribing while events are being published: backlog then live must be
+// every seq after resumeFrom, once each, in order. This only holds if the
+// backlog is read and the subscriber registered under one lock.
+func TestSubscribeDuringPublishLosesNothing(t *testing.T) {
+	const total = 3000
+	st := NewStream(total)
+
+	done := make(chan struct{})
+	go func() {
+		for i := 0; i < total; i++ {
+			st.Publish(Event{RunID: "r-1", Type: EventStepStarted})
+		}
+		close(done)
+	}()
+
+	for n := 0; n < 20; n++ {
+		backlog, live, gap, cancel := st.Subscribe(0)
+		if gap {
+			cancel()
+			t.Fatal("resume from 0 with nothing evicted reported a gap")
+		}
+		want := uint64(1)
+		for _, e := range backlog {
+			if e.Seq != want {
+				cancel()
+				t.Fatalf("backlog: seq %d, want %d", e.Seq, want)
+			}
+			want++
+		}
+		deadline := time.After(5 * time.Second)
+		for want <= total {
+			select {
+			case e, ok := <-live:
+				if !ok {
+					cancel()
+					t.Fatalf("live channel closed at seq %d", want)
+				}
+				if e.Seq != want {
+					cancel()
+					t.Fatalf("subscriber %d: got seq %d, want %d (lost or repeated across backlog and live)", n, e.Seq, want)
+				}
+				want++
+			case <-deadline:
+				cancel()
+				t.Fatalf("subscriber %d stuck at seq %d", n, want)
+			}
+		}
+		cancel()
+	}
+	<-done
+}
+
+// O2: a subscriber that stops reading is closed, so its socket drops and the
+// client resumes. Closing it must not stop the others, and the cancel that
+// serveWS defers afterwards must not panic on a channel already closed.
+//
+// Deterministic: the healthy subscriber is drained after every publish, so it
+// never falls behind; only the stalled one fills its channel (minSubSize).
+func TestStalledSubscriberIsClosed(t *testing.T) {
+	st := NewStream(16)
+
+	_, stalled, _, cancelStalled := st.Subscribe(0)
+	_, healthy, _, cancelHealthy := st.Subscribe(0)
+	defer cancelHealthy()
+
+	const total = minSubSize + 50
+	for i := 1; i <= total; i++ {
+		st.Publish(Event{RunID: "r-1", Type: EventStepStarted})
+		select {
+		case e, ok := <-healthy:
+			if !ok {
+				t.Fatalf("healthy subscriber closed at seq %d", i)
+			}
+			if e.Seq != uint64(i) {
+				t.Fatalf("healthy subscriber got seq %d, want %d", e.Seq, i)
+			}
+		default:
+			t.Fatalf("healthy subscriber missed seq %d", i)
+		}
+	}
+
+	n := 0
+	for range stalled { // ends when the stream closes it
+		n++
+	}
+	if n != minSubSize {
+		t.Fatalf("stalled subscriber held %d events before it was closed, want %d", n, minSubSize)
+	}
+
+	func() {
+		defer func() {
+			if r := recover(); r != nil {
+				t.Fatalf("cancel after the stream closed the subscriber panicked: %v", r)
+			}
+		}()
+		cancelStalled()
+	}()
+}

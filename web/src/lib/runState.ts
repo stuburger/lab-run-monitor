@@ -1,18 +1,19 @@
-// ---------------------------------------------------------------------------
-// THIS IS THE EXERCISE. See TASK 2 in README.md.
-// ---------------------------------------------------------------------------
-//
 // Everything the screen shows comes from here. Two sources feed it:
 //
 //   * a snapshot -- current state, and the stream position it reflects
-//   * a stream of events, which can arrive late, twice, or out of order
+//   * a stream of frames: events, which can arrive late, twice, or out of
+//     order, and the gap frame, which says part of the stream is gone
 //
-// Nothing below is implemented. The timeline renders whatever selectTracks
-// returns, so it is blank until you make it return something.
+// Shape (decisions.md O7): every event received is kept, by seq. Attempts are
+// never stored; selectors derive them from the newest snapshot plus the
+// events above its seq, in seq order. Arrival order and duplicates therefore
+// cannot change what the screen shows, and the full log stays available for
+// debugging.
 //
 // Plain TypeScript on purpose: no React in this file, so the tests call
-// straight into it. Keep the exported signatures -- they do.
-import type { LabEvent, Snapshot, StepError } from './types'
+// straight into it.
+import type { GapFrame, LabEvent, Snapshot, StepError } from './types'
+import { DEVICES } from './types'
 
 export type AttemptStatus = 'dispatched' | 'running' | 'done' | 'failed'
 
@@ -40,98 +41,404 @@ export type ConnectionStatus = 'connecting' | 'live' | 'stale' | 'gap'
 
 export interface Connection {
   status: ConnectionStatus
-  /** Highest sequence number applied so far. */
+  /** Highest sequence number applied with nothing missing below it. */
   lastSeq: number
   /** Shown to the user when the status is not 'live'. */
   note?: string
 }
 
-/** Shape freely. The selectors are the contract, not this. */
+/** The socket as RunPage last reported it. */
+export type Transport = 'connecting' | 'open' | 'closed'
+
+/**
+ * How many later seqs may arrive while one is missing before the screen
+ * stops claiming to be live. Larger than ordinary reordering, so a late
+ * event does not raise an alarm (decisions.md O5, provisional).
+ */
+export const HOLE_AFTER = 8
+
+/** Not exported as a contract: the selectors are the contract, not this. */
 export interface RunState {
-  runStatus: string
-  attempts: Attempt[]
-  lastSeq: number
-  connection: Connection
+  /** The newest snapshot applied, or null before one arrives. */
+  base: Snapshot | null
+  /** Every event received, keyed by seq. A duplicate overwrites itself. */
+  events: ReadonlyMap<number, LabEvent>
+  /**
+   * Highest seq with every seq at or below it accounted for: received, covered
+   * by the snapshot, or written off by a gap frame. Where to resume from.
+   */
+  contiguous: number
+  /** Highest seq received or covered by a snapshot. */
+  maxSeen: number
+  /** The gap frame, once one arrives. It never clears: the loss is permanent. */
+  gap: GapFrame | null
+  transport: Transport
 }
 
 export function createRunState(): RunState {
   return {
-    runStatus: 'unknown',
-    attempts: [],
-    lastSeq: 0,
-    connection: { status: 'connecting', lastSeq: 0 },
+    base: null,
+    events: new Map(),
+    contiguous: 0,
+    maxSeen: 0,
+    gap: null,
+    transport: 'connecting',
   }
 }
 
 /**
- * Fold in a snapshot.
- *
- * TODO(candidate): snap.seq says where this snapshot sits in the stream.
- * Record it, or you cannot tell which events it already accounts for.
+ * Fold in a snapshot. The newest snapshot by seq wins; an older one, which can
+ * arrive after the events that followed it, changes nothing. Its seq is a
+ * position the stream has covered, so it advances the resume position.
  */
 export function applySnapshot(state: RunState, snap: Snapshot): RunState {
-  void snap
-  return state
+  if (state.base && snap.seq < state.base.seq) return state
+  return advance({
+    ...state,
+    base: snap,
+    contiguous: Math.max(state.contiguous, snap.seq),
+    maxSeen: Math.max(state.maxSeen, snap.seq),
+  })
 }
 
 /**
- * Fold in one frame off the socket.
- *
- * The argument is `unknown` because not everything on the wire is a LabEvent.
- * Deciding what a frame is, and what to do with one you do not recognise, is
- * part of the job.
- *
- * TODO(candidate): implement.
+ * Fold in one frame off the socket. A frame is an event, a gap frame, or
+ * something this client does not recognise, which is ignored: a newer server
+ * may send frame types this code has never seen.
  */
 export function applyMessage(state: RunState, msg: unknown): RunState {
-  void msg
+  if (isGapFrame(msg)) return applyGap(state, msg)
+  if (isLabEvent(msg)) return applyEvent(state, msg)
   return state
 }
 
 /**
- * Fold in one already-typed event. applyMessage delegates here once it has
- * decided a frame is an event.
- *
- * TODO(candidate): implement.
+ * Fold in one already-typed event. Stored by seq, so a duplicate is a no-op
+ * and order of arrival does not matter.
  */
 export function applyEvent(state: RunState, e: LabEvent): RunState {
-  void e
-  return state
+  if (state.events.has(e.seq)) return state
+  const events = new Map(state.events)
+  events.set(e.seq, e)
+  return advance({ ...state, events, maxSeen: Math.max(state.maxSeen, e.seq) })
 }
 
 /**
- * Fold in a transport change: the socket opened, or it went away.
- *
- * TODO(candidate): a closed socket does not change what the lab is doing, but
- * it does change what this screen can honestly claim to know.
+ * Fold in a transport change: the socket opened, or it went away. A closed
+ * socket does not change what the lab is doing, only what this screen can
+ * honestly claim to know.
  */
 export function applyTransport(
   state: RunState,
   kind: 'open' | 'closed',
 ): RunState {
-  void kind
-  return state
+  const transport: Transport = kind === 'open' ? 'open' : 'closed'
+  return state.transport === transport ? state : { ...state, transport }
 }
 
+/**
+ * The server cannot replay from+1 .. earliest-1. Those seqs are written off,
+ * so the resume position moves past them, and the gap is kept for good.
+ */
+function applyGap(state: RunState, g: GapFrame): RunState {
+  return advance({
+    ...state,
+    gap: state.gap ?? g,
+    contiguous: Math.max(state.contiguous, g.earliest - 1),
+    maxSeen: Math.max(state.maxSeen, g.earliest - 1),
+  })
+}
+
+/** Move `contiguous` forward over every seq now held. */
+function advance(state: RunState): RunState {
+  let c = state.contiguous
+  while (state.events.has(c + 1)) c++
+  return c === state.contiguous ? state : { ...state, contiguous: c }
+}
+
+// ---------------------------------------------------------------------------
+// Selectors. Derived on demand and cached per state object.
+// ---------------------------------------------------------------------------
+
 /** One track per device, in DEVICES order. Overlapping attempts on one track
- *  are physically impossible -- an instrument does one thing at a time. */
+ *  are physically impossible -- an instrument does one thing at a time.
+ *  A device not in DEVICES gets a track after them, so nothing is dropped. */
 export function selectTracks(state: RunState): Track[] {
-  void state
-  return []
+  return cached(trackCache, state, () => {
+    const byDevice = new Map<string, Attempt[]>()
+    for (const a of derive(state).attempts) {
+      const list = byDevice.get(a.deviceId) ?? []
+      list.push(a)
+      byDevice.set(a.deviceId, list)
+    }
+    const order = [
+      ...DEVICES,
+      ...[...byDevice.keys()].filter(
+        (d) => !(DEVICES as readonly string[]).includes(d),
+      ),
+    ]
+    return order.map((deviceId) => ({
+      deviceId,
+      attempts: (byDevice.get(deviceId) ?? []).sort(byTime),
+    }))
+  })
 }
 
 export function selectRunStatus(state: RunState): string {
-  return state.runStatus
+  return derive(state).runStatus
 }
 
+/**
+ * What the screen can honestly claim, most serious first:
+ *  gap        part of the run can never be replayed (sticky)
+ *  stale      the socket is closed, or a seq is missing on an open socket
+ *  connecting nothing has been heard yet
+ *  live       complete and current
+ */
 export function selectConnection(state: RunState): Connection {
-  return state.connection
+  return cached(connectionCache, state, () => {
+    const lastSeq = state.contiguous
+    if (state.gap) {
+      const { from, earliest } = state.gap
+      const lost =
+        earliest - 1 > from + 1
+          ? `events ${from + 1}–${earliest - 1}`
+          : `event ${from + 1}`
+      return {
+        status: 'gap',
+        lastSeq,
+        note:
+          `Reconnected, but ${lost} could not be recovered. Part of this run is missing from the screen.` +
+          // Two facts, one banner: the loss is permanent, and right now
+          // nothing new is arriving either.
+          (state.transport === 'closed'
+            ? ' Disconnected again: not being updated.'
+            : ''),
+      }
+    }
+    if (state.transport === 'closed') {
+      const done = derive(state).runStatus === 'completed'
+      return {
+        status: 'stale',
+        lastSeq,
+        note: done
+          ? 'Disconnected. The run had completed, so this record is final.'
+          : 'Disconnected. This screen is not being updated.',
+      }
+    }
+    if (state.maxSeen - state.contiguous >= HOLE_AFTER) {
+      return {
+        status: 'stale',
+        lastSeq,
+        note: `Event ${state.contiguous + 1} has not arrived. What follows it is shown, but the record may be incomplete.`,
+      }
+    }
+    if (state.transport === 'connecting')
+      return { status: 'connecting', lastSeq }
+    return { status: 'live', lastSeq }
+  })
 }
 
-/** What to ask the server to resume from on the next connection attempt. */
+/** What to ask the server to resume from on the next connection attempt:
+ *  the highest seq with nothing missing below it, so a reconnect can fill a hole. */
 export function selectResumeFrom(state: RunState): number {
-  void state
-  return 0
+  return state.contiguous
+}
+
+/** Every event received, in seq order. For debugging and the event log. */
+export function selectEvents(state: RunState): LabEvent[] {
+  return [...state.events.values()].sort((a, b) => a.seq - b.seq)
+}
+
+// ---------------------------------------------------------------------------
+// Derivation: the snapshot, then events above its seq, in seq order.
+// ---------------------------------------------------------------------------
+
+interface Derived {
+  attempts: Attempt[]
+  runStatus: string
+}
+
+const RANK: Record<AttemptStatus, number> = {
+  dispatched: 0,
+  running: 1,
+  done: 2,
+  failed: 2,
+}
+
+/**
+ * Build attempts and run status.
+ *
+ * The snapshot is authoritative for what it covers: events at or below its
+ * seq are not applied to the attempts it holds (they are kept in the log).
+ * The snapshot has one row per step -- the latest attempt -- so an earlier
+ * attempt of a step (a failure that was retried) is taken from those older
+ * events, the one thing the snapshot cannot represent (decisions.md O8).
+ */
+function derive(state: RunState): Derived {
+  return cached(deriveCache, state, () => {
+    const attempts = new Map<string, Attempt>()
+    const base = state.base
+    const covered = base?.seq ?? 0
+    const latest = new Map<string, number>() // step -> attempt in snapshot
+    let runStatus = base?.run.status ?? 'unknown'
+
+    for (const st of base?.run.steps ?? []) {
+      latest.set(st.id, st.attempt)
+      // attempt 0 never ran; pending means not yet dispatched (or a claimed retry)
+      if (st.attempt < 1 || st.status === 'pending') continue
+      attempts.set(key(st.id, st.attempt), {
+        stepId: st.id,
+        attempt: st.attempt,
+        deviceId: st.device_id,
+        status: asStatus(st.status),
+        refused: false,
+        startedAt: toMs(st.started_at),
+        endedAt: toMs(st.ended_at),
+        error: st.status === 'failed' ? st.error : null,
+      })
+    }
+
+    for (const e of selectEvents(state)) {
+      if (e.seq <= covered) {
+        // Covered by the snapshot. Only history it cannot hold is taken.
+        const snapAttempt = latest.get(e.step_id ?? '')
+        if (snapAttempt === undefined || !e.attempt || e.attempt >= snapAttempt)
+          continue
+      } else if (e.type === 'run.blocked') {
+        runStatus = 'blocked'
+      } else if (e.type === 'run.completed') {
+        runStatus = 'completed'
+      }
+      merge(attempts, e)
+    }
+    return { attempts: [...attempts.values()], runStatus }
+  })
+}
+
+/**
+ * Apply one step event to its attempt, creating the attempt if this is the
+ * first event seen for it (decisions.md O9): a partial record that is true
+ * beats no record. Status only moves forward, so a late `step.started` never
+ * undoes a `step.finished`.
+ */
+function merge(attempts: Map<string, Attempt>, e: LabEvent): void {
+  if (!e.step_id || !e.attempt || !e.device_id) return
+  const k = key(e.step_id, e.attempt)
+  const a = attempts.get(k) ?? {
+    stepId: e.step_id,
+    attempt: e.attempt,
+    deviceId: e.device_id,
+    status: 'dispatched',
+    refused: false,
+    startedAt: null,
+    endedAt: null,
+    error: null,
+  }
+  const at = Date.parse(e.at)
+  switch (e.type) {
+    case 'step.dispatched':
+      break
+    case 'step.refused':
+      a.refused = true
+      break
+    case 'step.started':
+      a.startedAt = at
+      raise(a, 'running')
+      break
+    case 'step.finished':
+      a.endedAt = at
+      a.error = null
+      raise(a, 'done')
+      break
+    case 'step.failed':
+      a.endedAt = at
+      a.error = e.error ?? null
+      raise(a, 'failed')
+      break
+    default:
+      return
+  }
+  attempts.set(k, a)
+}
+
+function raise(a: Attempt, s: AttemptStatus): void {
+  if (RANK[s] >= RANK[a.status]) a.status = s
+}
+
+function asStatus(s: string): AttemptStatus {
+  return s === 'running' || s === 'done' || s === 'failed' ? s : 'dispatched'
+}
+
+function key(stepId: string, attempt: number): string {
+  return `${stepId}#${attempt}`
+}
+
+function toMs(iso: string | null): number | null {
+  return iso === null ? null : Date.parse(iso)
+}
+
+/** Earliest first by start (or end, if the start is unknown); then by id. */
+function byTime(a: Attempt, b: Attempt): number {
+  const ta = a.startedAt ?? a.endedAt ?? Number.POSITIVE_INFINITY
+  const tb = b.startedAt ?? b.endedAt ?? Number.POSITIVE_INFINITY
+  return ta - tb || a.stepId.localeCompare(b.stepId) || a.attempt - b.attempt
+}
+
+// ---------------------------------------------------------------------------
+// Frame recognition and caching.
+// ---------------------------------------------------------------------------
+
+const EVENT_TYPES = new Set<string>([
+  'step.dispatched',
+  'step.refused',
+  'step.started',
+  'step.finished',
+  'step.failed',
+  'run.blocked',
+  'run.completed',
+])
+
+function isGapFrame(msg: unknown): msg is GapFrame {
+  if (typeof msg !== 'object' || msg === null) return false
+  const m = msg as Record<string, unknown>
+  return (
+    m.type === 'gap' &&
+    typeof m.from === 'number' &&
+    typeof m.earliest === 'number'
+  )
+}
+
+function isLabEvent(msg: unknown): msg is LabEvent {
+  if (typeof msg !== 'object' || msg === null) return false
+  const m = msg as Record<string, unknown>
+  return (
+    typeof m.type === 'string' &&
+    EVENT_TYPES.has(m.type) &&
+    typeof m.seq === 'number' &&
+    Number.isInteger(m.seq) &&
+    m.seq > 0 &&
+    typeof m.at === 'string'
+  )
+}
+
+// State objects are never mutated, so a WeakMap keyed on them is a safe cache:
+// RunPage re-renders every 250ms and must not re-derive each time.
+const deriveCache = new WeakMap<RunState, Derived>()
+const trackCache = new WeakMap<RunState, Track[]>()
+const connectionCache = new WeakMap<RunState, Connection>()
+
+function cached<T>(
+  cache: WeakMap<RunState, T>,
+  state: RunState,
+  build: () => T,
+): T {
+  let v = cache.get(state)
+  if (v === undefined) {
+    v = build()
+    cache.set(state, v)
+  }
+  return v
 }
 
 export type { LabEvent, Snapshot, StepError }

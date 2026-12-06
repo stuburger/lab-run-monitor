@@ -34,6 +34,19 @@ export interface LabEvent {
   error?: StepError
 }
 
+/**
+ * Sent before the backlog when a client resumes from a position the server no
+ * longer holds. Not an event: no seq, and a type no event uses. Events
+ * from+1 .. earliest-1 happened and cannot be replayed.
+ */
+export interface GapFrame {
+  type: 'gap'
+  /** The resume_from the client asked for. */
+  from: number
+  /** The oldest seq that follows on this socket. */
+  earliest: number
+}
+
 export interface StepSnapshot {
   id: string
   device_id: string
