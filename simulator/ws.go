@@ -45,7 +45,11 @@ func (s *Server) serveWS(w http.ResponseWriter, req *http.Request) {
 	backlog, live, gap, cancel := stream.Subscribe(resumeFrom)
 	defer cancel()
 
-	ctx := req.Context()
+	// CloseRead answers the client's close frame and cancels readCtx when the
+	// client goes away. Without it a browser's ws.close() waits for a reply
+	// that never comes, so a client-initiated reconnect stalls (F5).
+	readCtx := conn.CloseRead(req.Context())
+	ctx := readCtx
 	if s.cfg.SocketKillMS > 0 {
 		var stop context.CancelFunc
 		ctx, stop = context.WithTimeout(ctx, time.Duration(s.cfg.SocketKillMS)*time.Millisecond)
@@ -72,10 +76,21 @@ func (s *Server) serveWS(w http.ResponseWriter, req *http.Request) {
 			return
 		}
 	}
+	wire := &chaos{reorderPct: s.cfg.ReorderPct, duplicatePct: s.cfg.DuplicatePct}
+	tick := time.NewTicker(maxHold / 2)
+	defer tick.Stop()
 	for {
 		select {
+		case <-tick.C:
+			if wire.due() {
+				if err := wire.release(ctx, conn); err != nil {
+					return
+				}
+			}
 		case <-ctx.Done():
-			if s.cfg.SocketRejectMS > 0 {
+			// Only our own SOCKET_KILL_MS timer starts the rejection window,
+			// not a client that left on its own.
+			if readCtx.Err() == nil && s.cfg.SocketRejectMS > 0 {
 				s.mu.Lock()
 				s.openFrom = time.Now().Add(time.Duration(s.cfg.SocketRejectMS) * time.Millisecond)
 				s.mu.Unlock()
@@ -86,38 +101,66 @@ func (s *Server) serveWS(w http.ResponseWriter, req *http.Request) {
 			if !ok {
 				return
 			}
-			if err := s.writeWithChaos(ctx, conn, e); err != nil {
+			if err := wire.write(ctx, conn, e); err != nil {
 				return
 			}
 		}
 	}
 }
 
-// writeWithChaos applies DUPLICATE_PCT and REORDER_PCT on the wire, after
-// sequence numbers have been assigned. It models a lossy network, not a bug in
+// chaos applies DUPLICATE_PCT and REORDER_PCT on the wire, after sequence
+// numbers have been assigned. It models a lossy network, not a bug in
 // anyone's code, which is why it lives here and not in stream.go.
-func (s *Server) writeWithChaos(ctx context.Context, conn *websocket.Conn, e Event) error {
-	if s.cfg.ReorderPct > 0 && rand.Intn(100) < s.cfg.ReorderPct {
-		s.held = append(s.held, e)
-		if len(s.held) < 2 {
+//
+// One per connection (F4). The starter kept held events on Server, shared by
+// every socket and every run, unlocked: an event held for one run's viewer
+// was released onto another run's socket.
+type chaos struct {
+	reorderPct, duplicatePct int
+	held                     []Event
+	heldAt                   time.Time
+}
+
+// maxHold bounds how long a reordered event waits. A network delivers late,
+// not never: without a bound, an event held at the end of a run waits for a
+// later event that never comes, and the run's last events are lost (F6).
+const maxHold = 200 * time.Millisecond
+
+func (c *chaos) write(ctx context.Context, conn *websocket.Conn, e Event) error {
+	if c.reorderPct > 0 && rand.Intn(100) < c.reorderPct {
+		if len(c.held) == 0 {
+			c.heldAt = time.Now()
+		}
+		c.held = append(c.held, e)
+		if len(c.held) < 2 {
 			return nil
 		}
-		held := s.held
-		s.held = nil
-		for i := len(held) - 1; i >= 0; i-- { // release backwards
-			if err := writeEvent(ctx, conn, held[i]); err != nil {
-				return err
-			}
-		}
-		return nil
+		return c.release(ctx, conn)
 	}
 	if err := writeEvent(ctx, conn, e); err != nil {
 		return err
 	}
-	if s.cfg.DuplicatePct > 0 && rand.Intn(100) < s.cfg.DuplicatePct {
+	if c.duplicatePct > 0 && rand.Intn(100) < c.duplicatePct {
 		return writeEvent(ctx, conn, e)
 	}
 	return nil
+}
+
+// release writes every held event, newest first.
+func (c *chaos) release(ctx context.Context, conn *websocket.Conn) error {
+	held := c.held
+	c.held = nil
+	for i := len(held) - 1; i >= 0; i-- {
+		if err := writeEvent(ctx, conn, held[i]); err != nil {
+			return err
+		}
+	}
+	return nil
+}
+
+// due reports whether held events have waited maxHold.
+func (c *chaos) due() bool {
+	return len(c.held) > 0 && time.Since(c.heldAt) >= maxHold
 }
 
 func writeEvent(ctx context.Context, conn *websocket.Conn, e Event) error {

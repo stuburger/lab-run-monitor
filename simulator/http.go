@@ -15,7 +15,6 @@ type Server struct {
 	order    []string
 	streams  map[string]*Stream // one per run: a viewer of r-1 must not see r-2
 	cfg      Config
-	held     []Event
 	openFrom time.Time // SOCKET_REJECT_MS: refuse sockets until this moment
 }
 
