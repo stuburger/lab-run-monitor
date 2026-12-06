@@ -5,17 +5,27 @@ import { Banner } from '../components/Banner'
 import { Timeline } from '../pages/Timeline'
 import { createRun, fetchSnapshot, startRun } from '../lib/api'
 import { connect } from '../lib/socket'
+import type { SocketHandle } from '../lib/socket'
 import {
   applyMessage,
   applySnapshot,
   applyTransport,
   createRunState,
   selectConnection,
+  selectMissingSeq,
   selectResumeFrom,
   selectRunStatus,
   selectTracks,
 } from '../lib/runState'
 import type { RunState } from '../lib/runState'
+
+function isGapFrame(msg: unknown): boolean {
+  return (
+    typeof msg === 'object' &&
+    msg !== null &&
+    (msg as { type?: unknown }).type === 'gap'
+  )
+}
 
 export function RunPage() {
   const [state, setState] = useState<RunState>(createRunState)
@@ -23,6 +33,7 @@ export function RunPage() {
   const [now, setNow] = useState(() => Date.now())
   const stateRef = useRef(state)
   stateRef.current = state
+  const socket = useRef<SocketHandle | null>(null)
 
   // The clock a running bar is drawn against.
   useEffect(() => {
@@ -37,7 +48,6 @@ export function RunPage() {
     stateRef.current = createRunState()
     setState(stateRef.current)
     const alive = { current: true }
-    let close = () => {}
     void (async () => {
       // Snapshot first, then subscribe from where the snapshot sits
       // (decisions.md O4). Connecting in parallel made the first resume_from
@@ -57,18 +67,44 @@ export function RunPage() {
       // selectResumeFrom synchronously.
       stateRef.current = applySnapshot(stateRef.current, snap)
       setState(stateRef.current)
-      close = connect(runId, {
+      socket.current = connect(runId, {
         resumeFrom: () => selectResumeFrom(stateRef.current),
-        onMessage: (msg) => setState((s) => applyMessage(s, msg)),
+        onMessage: (msg) => {
+          setState((s) => applyMessage(s, msg))
+          // O10: part of the run cannot be replayed. The snapshot still knows
+          // how every step's latest attempt ended, so fetch it to repair the
+          // bars whose end fell in the gap. The status stays 'gap': attempts
+          // replaced inside the gap are not in the snapshot.
+          if (isGapFrame(msg)) {
+            void fetchSnapshot(runId)
+              .then((snap) => {
+                if (alive.current) setState((s) => applySnapshot(s, snap))
+              })
+              .catch(() => {}) // the gap banner already says the record is incomplete
+          }
+        },
         onOpen: () => setState((s) => applyTransport(s, 'open')),
         onClose: () => setState((s) => applyTransport(s, 'closed')),
       })
     })()
     return () => {
       alive.current = false
-      close()
+      socket.current?.close()
+      socket.current = null
     }
   }, [runId])
+
+  // O5: a seq has been missing while HOLE_AFTER later ones arrived. Drop the
+  // socket so it reconnects from just below the hole: the buffer replays the
+  // missing seq, or the server sends a gap frame. Once per missing seq, so a
+  // seq the network keeps losing cannot make the socket cycle forever.
+  const missing = selectMissingSeq(state)
+  const resynced = useRef<number | null>(null)
+  useEffect(() => {
+    if (missing === null || resynced.current === missing) return
+    resynced.current = missing
+    socket.current?.reconnect()
+  }, [missing])
 
   const onStart = useCallback(async () => {
     const id = await createRun()

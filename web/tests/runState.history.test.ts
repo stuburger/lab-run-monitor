@@ -120,3 +120,12 @@ describe('snapshot against the log (O8)', () => {
     )
   })
 })
+
+describe('events for another run (F4)', () => {
+  test('are ignored once a snapshot names the run', () => {
+    const s = applySnapshot(createRunState(), snapshot(0, []))
+    const other = { ...CLEAN[0]!, run_id: 'r-2' }
+    expect(applyMessage(s, other)).toBe(s)
+    expect(applyMessage(s, CLEAN[0])).not.toBe(s)
+  })
+})

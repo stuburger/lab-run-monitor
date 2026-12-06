@@ -15,7 +15,18 @@ export interface SocketHandlers {
   resumeFrom: () => number
 }
 
-export function connect(runId: string, h: SocketHandlers): () => void {
+/** A live connection: close it for good, or drop it so it reopens and resumes. */
+export interface SocketHandle {
+  close: () => void
+  /**
+   * Close the current socket so the usual reconnect opens a new one, asking
+   * resumeFrom() again. Used to fetch a seq missing on an open socket
+   * (decisions.md O5): the buffer replays it, or the server sends a gap frame.
+   */
+  reconnect: () => void
+}
+
+export function connect(runId: string, h: SocketHandlers): SocketHandle {
   let ws: WebSocket | null = null
   let stopped = false
   let backoff = 250
@@ -45,9 +56,22 @@ export function connect(runId: string, h: SocketHandlers): () => void {
   }
 
   open()
-  return () => {
-    stopped = true
-    if (timer) clearTimeout(timer)
-    ws?.close()
+  return {
+    close: () => {
+      stopped = true
+      if (timer) clearTimeout(timer)
+      ws?.close()
+    },
+    reconnect: () => {
+      if (stopped || !ws) return
+      // Detach first: the old socket's late frames must not interleave with
+      // the new one's backlog, and its close may wait on the server (F5).
+      const old = ws
+      old.onopen = old.onmessage = old.onclose = old.onerror = null
+      old.close()
+      if (timer) clearTimeout(timer)
+      h.onClose()
+      open()
+    },
   }
 }

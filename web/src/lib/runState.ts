@@ -114,9 +114,13 @@ export function applyMessage(state: RunState, msg: unknown): RunState {
 
 /**
  * Fold in one already-typed event. Stored by seq, so a duplicate is a no-op
- * and order of arrival does not matter.
+ * and order of arrival does not matter. Once a snapshot names the run, events
+ * for any other run are ignored.
  */
 export function applyEvent(state: RunState, e: LabEvent): RunState {
+  // Each run has its own seqs. An event for another run (F4) would collide
+  // with ours by seq, so it is not ours to apply.
+  if (state.base && e.run_id !== state.base.run.id) return state
   if (state.events.has(e.seq)) return state
   const events = new Map(state.events)
   events.set(e.seq, e)
@@ -216,6 +220,16 @@ export function selectConnection(state: RunState): Connection {
             : ''),
       }
     }
+    const missing = selectMissingSeq(state)
+    if (missing !== null) {
+      // O6: stale while the client reconnects to fetch it. If the server can
+      // no longer replay it, a gap frame follows and the status becomes gap.
+      return {
+        status: 'stale',
+        lastSeq,
+        note: `Event ${missing} has not arrived. Reconnecting to fetch it; until then the record may be incomplete.`,
+      }
+    }
     if (state.transport === 'closed') {
       const done = derive(state).runStatus === 'completed'
       return {
@@ -226,17 +240,21 @@ export function selectConnection(state: RunState): Connection {
           : 'Disconnected. This screen is not being updated.',
       }
     }
-    if (state.maxSeen - state.contiguous >= HOLE_AFTER) {
-      return {
-        status: 'stale',
-        lastSeq,
-        note: `Event ${state.contiguous + 1} has not arrived. What follows it is shown, but the record may be incomplete.`,
-      }
-    }
     if (state.transport === 'connecting')
       return { status: 'connecting', lastSeq }
     return { status: 'live', lastSeq }
   })
+}
+
+/**
+ * The seq missing on this connection, once HOLE_AFTER later seqs have arrived
+ * without it; null otherwise. RunPage reconnects when this becomes non-null
+ * (decisions.md O5); the resume position stops just below it.
+ */
+export function selectMissingSeq(state: RunState): number | null {
+  return state.maxSeen - state.contiguous >= HOLE_AFTER
+    ? state.contiguous + 1
+    : null
 }
 
 /** What to ask the server to resume from on the next connection attempt:

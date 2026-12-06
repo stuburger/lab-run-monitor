@@ -7,10 +7,13 @@ import {
   applyMessage,
   applyTransport,
   createRunState,
+  applySnapshot,
   selectConnection,
+  selectMissingSeq,
   selectResumeFrom,
+  selectTracks,
 } from '../src/lib/runState'
-import type { LabEvent, RunState } from '../src/lib/runState'
+import type { LabEvent, RunState, Snapshot } from '../src/lib/runState'
 
 const CLEAN = fixture as unknown as LabEvent[]
 const fold = (events: unknown[], from: RunState = createRunState()) =>
@@ -120,5 +123,107 @@ describe('frames this client does not recognise', () => {
     ]) {
       expect(applyMessage(s, junk)).toBe(s)
     }
+  })
+})
+
+describe('fetching a missing seq (O5, O6)', () => {
+  const withHole = CLEAN.filter((e) => e.seq !== 11)
+
+  test('no seq is reported missing while reordering is within the threshold', () => {
+    expect(
+      selectMissingSeq(fold(withHole.filter((e) => e.seq < 10 + HOLE_AFTER))),
+    ).toBeNull()
+  })
+
+  test('past the threshold the missing seq is named, for RunPage to reconnect', () => {
+    expect(selectMissingSeq(fold(withHole))).toBe(11)
+  })
+
+  test('while reconnecting to fetch it the screen is stale, not gap', () => {
+    const s = applyTransport(fold(withHole, open()), 'closed')
+    expect(selectConnection(s).status).toBe('stale')
+    expect(selectConnection(s).note).toMatch(/Reconnecting to fetch it/)
+  })
+
+  test('the buffer replaying it restores live', () => {
+    const s = applyTransport(fold([...withHole, CLEAN[10]], open()), 'open')
+    expect(selectMissingSeq(s)).toBeNull()
+    expect(selectConnection(s).status).toBe('live')
+  })
+
+  test('the server saying it is gone makes it a gap', () => {
+    const s = fold(
+      [{ type: 'gap', from: 10, earliest: 12 }],
+      fold(withHole, open()),
+    )
+    expect(selectMissingSeq(s)).toBeNull()
+    expect(selectConnection(s).status).toBe('gap')
+    expect(selectConnection(s).note).toMatch(/event 11 could not/)
+  })
+})
+
+describe('snapshot refetch after a gap (O10)', () => {
+  /** The snapshot the server would return at `seq`: each step's latest attempt. */
+  function snapshotAt(seq: number): Snapshot {
+    const rows = new Map<string, Snapshot['run']['steps'][number]>()
+    for (const e of CLEAN.filter((x) => x.seq <= seq && x.step_id)) {
+      const r = rows.get(e.step_id!) ?? {
+        id: e.step_id!,
+        device_id: e.device_id!,
+        depends_on: null,
+        status: 'pending',
+        attempt: 0,
+        started_at: null,
+        ended_at: null,
+        error: null,
+      }
+      if (e.attempt! > r.attempt && e.type === 'step.dispatched') {
+        Object.assign(r, {
+          attempt: e.attempt!,
+          status: 'dispatched',
+          started_at: null,
+          ended_at: null,
+          error: null,
+        })
+      }
+      if (e.type === 'step.started')
+        Object.assign(r, { status: 'running', started_at: e.at })
+      if (e.type === 'step.finished')
+        Object.assign(r, { status: 'done', ended_at: e.at })
+      if (e.type === 'step.failed')
+        Object.assign(r, { status: 'failed', ended_at: e.at, error: e.error })
+      rows.set(e.step_id!, r)
+    }
+    return {
+      seq,
+      run: { id: 'r-1', status: 'running', steps: [...rows.values()] },
+    }
+  }
+  const find = (s: RunState, step: string, n: number) =>
+    selectTracks(s)
+      .flatMap((t) => t.attempts)
+      .find((a) => a.stepId === step && a.attempt === n)
+
+  const gapA = () =>
+    fold(
+      [
+        ...CLEAN.slice(0, 8),
+        { type: 'gap', from: 8, earliest: 15 },
+        ...CLEAN.filter((e) => e.seq >= 15 && e.seq <= 18),
+      ],
+      open(),
+    )
+
+  test('before the refetch, ends lost in the gap are missing', () => {
+    expect(find(gapA(), 'fill_reagent_plate', 1)?.endedAt).toBeNull()
+    expect(find(gapA(), 'fill_buffer_plate', 1)?.startedAt).toBeNull()
+  })
+
+  test('the refetched snapshot repairs them and the status stays gap', () => {
+    const s = applySnapshot(gapA(), snapshotAt(18))
+    expect(find(s, 'fill_reagent_plate', 1)?.status).toBe('done')
+    expect(find(s, 'incubate_samples', 1)?.endedAt).not.toBeNull()
+    expect(find(s, 'fill_buffer_plate', 1)?.startedAt).not.toBeNull()
+    expect(selectConnection(s).status).toBe('gap')
   })
 })
