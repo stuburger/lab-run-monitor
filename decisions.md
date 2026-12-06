@@ -310,3 +310,14 @@ run there is none, so the last events (often `run.completed`) never arrive.
 The client cannot detect this: it does not know a later seq exists, so the
 screen said `running` and `live` forever. Fixed: a held event is released
 after at most 200 ms (`maxHold`). A network delivers late, not never.
+
+### F7. After a simulator restart, a page holding an old run attaches to the new one silently
+Found 2026-12-06 in the browser. Run ids are `r-<n>` in memory, so after a
+restart the next run is `r-1` again. A page still showing the old `r-1`
+does not reset (`RunPage` resets only when `runId` changes), its socket
+reconnects with the old run's `resume_from`, and every event of the new run
+is dropped as a duplicate: the screen shows the old run as the new one.
+Not fixed. Options: the server treats `resume_from` above its watermark as
+a client from another life and says so (a frame, or a close code); and/or
+`RunPage` resets on every Start, not only on a new id. In production, run
+ids are unique, so only the first applies.
