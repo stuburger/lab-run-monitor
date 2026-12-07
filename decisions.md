@@ -243,8 +243,21 @@ Missing outranks a closed socket (the reconnect closes it on purpose).
 ## Screen (Problem 2 and `Timeline`)
 
 ### O11. While the connection is stale or after a gap, should running bars keep growing to `now`, stop at the last moment the browser knew about, or keep growing in a different style?
-**Proposed.** Decide in the Problem 2 pass. The third option says the most
-without guessing an end.
+**Accepted and implemented.** Keep growing, same colour, but wash out the
+part after the screen stopped being updated (a pale overlay inside the bar).
+Stopping the bar would claim the step stopped; growing it unmarked would claim
+the screen knows it is still running.
+- `selectBeingUpdated(state)`: the socket is open and no seq is missing. A gap
+  does not count once the hole is written off: it is a loss in the past, and
+  O10 has already repaired the ends it hid.
+- `RunPage` records `knownUntil` when that turns false (runState has no clock)
+  and passes it to `Timeline`, which draws the overlay from `knownUntil` to
+  `now` on bars with no end. Changes provided code: `Timeline` takes a new
+  optional prop.
+- Tests: `runState.connection.test.ts`, "whether the screen is being updated
+  (O11)". The overlay itself was checked by hand in Chrome with
+  `SOCKET_KILL_MS=4000 SOCKET_REJECT_MS=4000`.
+- Not built: stopping the bar at `knownUntil`; a new colour.
 
 ### O12. What does `POST …/retry` return for each case, and how does a repeated call stay safe without storing idempotency keys?
 **Accepted 2026-12-06.**
@@ -270,8 +283,20 @@ without guessing an end.
   concurrent callers claim once). Passing.
 
 ### O13. After a retry the server's run status stays `blocked` until `completed`. Should the screen show `blocked`, infer `running` from the next dispatch, or should the engine publish a new event?
-**Proposed.** Infer it in the client. Name the new event in `NOTES.md`
-question 4 as a contract change to make before an integrator builds on it.
+**Accepted and implemented.** Infer it in the client. While the server says
+`running` or `blocked`, `derive()` applies the engine's own rule
+(`engine.go`: any failed and none active) to the latest attempt of each
+step: a failure with nothing dispatched or running is `blocked`, anything
+else is `running`.
+- Found while testing: a retry that fails again publishes no second
+  `run.blocked` (`engine.go` guards on `r.Status != "blocked"`). Inferring only
+  from the next dispatch would have left the screen on `running`. The rule
+  above covers both directions.
+- Derived from the sorted log (O7), so a dispatch that arrives before the
+  `run.blocked` it follows still reads `running`.
+- Tests: `runState.history.test.ts`, "run status after a retry (O13)".
+- Not built: a `run.resumed` event in the engine. Named in `NOTES.md`
+  question 4 as a contract change to make before an integrator builds on it.
 
 ### O14. Before any run exists the banner says "Connecting to the run." Should the screen show nothing until there is a run id?
 **Accepted 2026-12-06.** `RunPage` renders `<Banner>` only when there is a
@@ -383,4 +408,4 @@ all are fixed:
 - [ ] Restyle the artifact after automata.tech's visual language (palette,
       type, spacing). Not their logo or name as branding: the page is mine,
       about their exercise, and must not pass as theirs.
-- [ ] Decide or explicitly defer F7, O11, O13.
+- [x] O11, O13 decided and implemented. F7 deferred, in `NOTES.md` question 2.
