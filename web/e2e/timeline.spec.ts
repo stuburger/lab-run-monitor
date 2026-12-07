@@ -89,3 +89,16 @@ test('before any step has started, the axis is empty and still (O18)', async ({
     timeout: 20_000,
   })
 })
+
+test('a key says what each bar colour means', async ({ page }) => {
+  await page.goto('/')
+  const key = page.getByTestId('timeline-key')
+  for (const status of ['dispatched', 'running', 'done', 'failed']) {
+    // Each swatch is drawn with the bar's own classes, so the key cannot drift.
+    const swatch = key.locator(
+      `[data-testid="key-swatch"][data-status="${status}"]`,
+    )
+    await expect(swatch).toBeVisible()
+  }
+  await expect(key).toContainText('not being updated')
+})

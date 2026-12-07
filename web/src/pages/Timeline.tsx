@@ -141,6 +141,41 @@ export function Timeline({
           )
         })}
       </div>
+      <TimelineKey />
+    </div>
+  )
+}
+
+const KEY: { status: string; label: string }[] = [
+  { status: 'dispatched', label: 'dispatched, not started' },
+  { status: 'running', label: 'running' },
+  { status: 'done', label: 'done' },
+  { status: 'failed', label: 'failed' },
+]
+
+/** What each bar colour means. Swatches use barTone, so they match the bars. */
+function TimelineKey() {
+  return (
+    <div
+      data-testid="timeline-key"
+      className="mt-2 flex flex-wrap items-center gap-x-4 gap-y-1 text-xs text-slate-600"
+    >
+      {KEY.map(({ status, label }) => (
+        <span key={status} className="flex items-center gap-1.5">
+          <span
+            data-testid="key-swatch"
+            data-status={status}
+            className={`inline-block h-3 w-6 rounded-sm ${barTone(status)}`}
+          />
+          {label}
+        </span>
+      ))}
+      <span className="flex items-center gap-1.5">
+        <span className="relative inline-block h-3 w-6 overflow-hidden rounded-sm bg-sky-300">
+          <span className="absolute inset-y-0 right-0 w-1/2 bg-white/60" />
+        </span>
+        washed out: not being updated, may have ended
+      </span>
     </div>
   )
 }
