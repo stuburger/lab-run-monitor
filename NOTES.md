@@ -9,6 +9,10 @@
   multitasking. The transcript timestamps show 4.6 hours of activity once
   gaps of more than 5 minutes are removed.
 - Problem 2, the reference page and this note on 7 December.
+- Why more than the suggested 2–4: after the reading I judged that a full,
+  working answer to both problems was impossible in that time if I also tried
+  to understand every line. I chose the working answer, and spent the extra
+  time on understanding and recording the decisions instead.
 - The transcript timestamps are not a measure of time spent: they include
   breaks (lunch on 7 December) and sessions left open while I did other
   things.
@@ -34,19 +38,21 @@
   hover a bar and its event lines light up. In the app, open the debug view
   with `?debug` (or the header toggle); it also has the scenario picker that
   starts a run with a chosen failure (P7).
-- Checks, besides `go test` and `pnpm test`: `scripts/acceptance.sh` (a clean
-  run), `scripts/check-disconnect.sh` (a dropped socket) and
-  `scripts/check-gap.sh` (a resume the buffer cannot serve). Each restarts the
-  simulator with the settings it needs and puts it back.
 - I wrote tests before the implementation for each decision, then ran
   `/code-review` over the work and fixed all eight of its findings (F8).
 
 ## 1. What I deliberately did not build
 
-My approach was to build everything Problems 1 and 2 ask for. I stopped where
-going further would add code I could not explain line by line. That limit is
-about keeping my own understanding of the system ahead of the code; it is not
-a missing feature.
+My approach was to build everything Problems 1 and 2 ask for, end to end,
+and to take the expedient route there. I cannot explain this code line by
+line. I can in places, but a working answer to both problems in this time and
+an understanding of every line were never both possible, and I chose the
+working answer.
+
+What I can explain is every decision: at each point where the stream, the
+state layer or the screen could go wrong, what the code does, why, and what
+else it could have done. `decisions.md` records them, and a test pins down
+each one.
 
 My first plan was to answer Problem 1 only. On rereading the brief I saw
 Problem 2 carried equal weight, so I rewound the conversation and built both.
@@ -188,9 +194,9 @@ transcript into `ai/conversation.md`:
 
 ## Feedback on the exercise
 
-- The brief was clear, although it "intentionally left a lot up for
-  interpretation". For example, it does not say what you will find most
-  compelling, and that made me feel compelled to curate my prompting.
+- The brief was clear, although it intentionally left a lot up for  
+  interpretation. For example, it does not say what you, the reviewer, will find most  
+  compelling,  i certainly curated my prompting more than i typically would. But I think that resulted in better documentation that I'd be happy to share with my team. 
 - It took about 7 hours against the suggested 2–4. The extra time went on
   documentation, which I chose to do.
 - [What was worth the time, what was not]
