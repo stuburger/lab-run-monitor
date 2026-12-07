@@ -403,8 +403,10 @@ all are fixed:
       documentation goal (P6); what went beyond the four rungs and why; every
       change to provided code and why.
 - [ ] `ai/`: export the AI conversations, or link them from `NOTES.md`.
-- [ ] Restructure the reference artifact so it reads as documentation and an
+- [x] Restructure the reference artifact so it reads as documentation and an
       ADR (keep decisions, tabs and screens; reorganise around them).
+      Done 2026-12-07 (version 17): Start here, How it works, Screens (four
+      groups), Sequences, Decisions (log, P, O, F1–F8), Verification, Reference.
 - [ ] Restyle the artifact after automata.tech's visual language (palette,
       type, spacing). Not their logo or name as branding: the page is mine,
       about their exercise, and must not pass as theirs.
