@@ -2,14 +2,16 @@
 
 ## Time
 
-About 7 hours in total:
+[Total: fill in. About 7 hours before Problem 2.]
 - About 2 hours reading the code without AI, including learning how Go
   handles concurrency (goroutines, channels, `sync.Mutex`).
 - About 4 hours across three AI sessions (2, 6 and 7 December), with some
   multitasking. The transcript timestamps show 4.6 hours of activity once
   gaps of more than 5 minutes are removed.
-- About 1 more hour to finish: this note, the `ai/` export and the reference
-  page.
+- Problem 2, the reference page and this note on 7 December.
+- The transcript timestamps are not a measure of time spent: they include
+  breaks (lunch on 7 December) and sessions left open while I did other
+  things.
 
 ## How I worked
 
@@ -22,25 +24,32 @@ About 7 hours in total:
   system.
 - There are two documents:
   - `decisions.md` holds every decision with its options and the one chosen
-    (O1–O16). It also records bugs found while building (F1–F8) and process
-    choices (P1–P6).
+    (O1–O18). It also records bugs found while building (F1–F8) and process
+    choices (P1–P7).
   - A reference page has a screen, an event log and a sequence diagram for
     each state, and each decision with its code:
     https://claude.ai/artifact/VpN1cUfqqmoqbxaBrZXh4g
+- **Look out for the interactivity.** Both the reference page and the app
+  show how events map to bars: hover an event line and its bar lights up,
+  hover a bar and its event lines light up. In the app, open the debug view
+  with `?debug` (or the header toggle); it also has the scenario picker that
+  starts a run with a chosen failure (P7).
 - I wrote tests before the implementation for each decision, then ran
   `/code-review` over the work and fixed all eight of its findings (F8).
 
 ## 1. What I deliberately did not build
 
-My approach was to build everything Problem 1 asks for. I stopped where going
-further would add code I could not explain line by line. That limit is about
-keeping my own understanding of the system ahead of the code; it is not a
-missing feature.
+My approach was to build everything Problems 1 and 2 ask for. I stopped where
+going further would add code I could not explain line by line. That limit is
+about keeping my own understanding of the system ahead of the code; it is not
+a missing feature.
 
-- **The Problem 2 failure surface (O15, O16).** The retry endpoint is built
-  and tested (O12): it is idempotent by attempt, and every refusal returns
-  `{error, message, step}`. The screen that shows failures and offers a retry
-  is next.
+My first plan was to answer Problem 1 only. On rereading the brief I saw
+Problem 2 carried equal weight, so I rewound the conversation and built both.
+Earlier drafts of these notes reflected the first plan.
+
+- **An end-to-end check of the 10 s "not seen attempt n start" message and
+  of retry refusals (O15).** Both are covered by unit tests only.
 - **A fix for F7.** After a simulator restart, run ids start again at `r-1`,
   so a page still open on the old `r-1` shows the new run as if it were the
   old one. Production run ids are unique, so only the server-side half of the
@@ -64,7 +73,11 @@ Every decision also had options I chose not to build:
 | O12 repeated retry | Idempotent by attempt | Idempotency keys stored on the server |
 | O13 run status after a retry | Infer it in the client | Show the server's `blocked`; a new engine event |
 | O14 banner before a run | Nothing until there is a run id | "Connecting to the run." |
-| P3 run templates | Restart the simulator with a knob | Templates in `POST /runs` |
+| O15 between a retry's 202 and its dispatch | "Retry requested" until `step.dispatched`; after 10 s say it has not been seen | Report the retry as failed after a timeout |
+| O16 where failures live | A Failures panel above the timeline; retried failures become history lines; a fault report when `retryable` is false | A popover on the bar; a detail drawer; retry-all; dismissing a failure; notifications |
+| O17 seeing what reached the browser | A debug view, off by default, with the event log | — |
+| O18 the axis once nothing is running | Stop at the latest end | Always follow `now` (the starter); stop on run status |
+| P7 starting a run with a chosen failure | Optional `{"fail_step"}` on `POST /runs`, picked in the debug view | Restart the simulator with a knob (P3, reversed); new workflow files |
 
 ## 2. Where the state layer is most likely to break
 
@@ -95,8 +108,11 @@ Every decision also had options I chose not to build:
 - **Keep:** monotonic `seq`, `resume_from`, the snapshot carrying its `seq`,
   and `attempt` on every step event. They make replay and deduplication
   possible.
-- **Already changed:** a gap frame `{"type":"gap","from","earliest"}` before
-  the backlog, when the buffer cannot serve `resume_from` (O3).
+- **Already changed:**
+  - A gap frame `{"type":"gap","from","earliest"}` before the backlog, when
+    the buffer cannot serve `resume_from` (O3).
+  - `POST /runs` takes an optional body `{"fail_step"}`; a step not in the
+    workflow is 400 `unknown_step` (P7).
 - **Change:**
   - Publish an event when a blocked run runs again. Today the run stays
     `blocked` until `completed`.
@@ -122,10 +138,15 @@ Every decision also had options I chose not to build:
   - `writeWithChaos` is replaced by `chaos.write`, `chaos.release`,
     `chaos.due` and `writeFrame`.
 - **`events.go`:** adds `GapFrame`.
-- **`http.go`:** removes the server-wide `held` buffer (F4).
+- **`http.go`:**
+  - Removes the server-wide `held` buffer (F4).
+  - `createRun` reads an optional `{"fail_step"}` body (P7).
 - **`retry.go`:** `ClaimRetry(stepID) (int, bool)` becomes
   `ClaimRetry(stepID, seen int) Claim`, so a refusal can say why.
-- **`api.ts`:** `retryStep` gains `attempt`, and responses are parsed with Zod.
+- **`api.ts`:**
+  - `retryStep` gains `attempt` and returns `{ok: true, nextAttempt}` or
+    `{ok: false, error, message}`; responses are parsed with Zod (O15).
+  - `createRun` takes an optional failing step (P7).
 - **`socket.ts`:** `connect` returns `SocketHandle {close, reconnect}` instead
   of a close function.
 - **`runState.ts`:** `applySnapshot` takes `unknown` and parses it itself.
@@ -135,7 +156,10 @@ Every decision also had options I chose not to build:
   - Refetches the snapshot after a gap (O10).
   - Reconnects to fetch a missing seq (O5).
   - Shows the banner only once a run exists (O14).
-- **`Timeline.tsx`:** takes an optional `knownUntil` prop (O11).
+  - Shows the Failures panel and sends retries (O15, O16).
+  - Shows the debug view (O17).
+- **`Timeline.tsx`:** takes optional props `knownUntil` (O11), `axisEnd`
+  (O18), `onSelect` (O16), and `highlight` and `onHover` (O17).
 
 ## Where this differs from the reference
 
@@ -160,7 +184,9 @@ transcript into `ai/conversation.md`:
 
 ## Feedback on the exercise
 
-- [Was the brief clear; what I had to guess]
+- The brief was clear, although it "intentionally left a lot up for
+  interpretation". For example, it does not say what you will find most
+  compelling, and that made me feel compelled to curate my prompting.
 - It took about 7 hours against the suggested 2–4. The extra time went on
   documentation, which I chose to do.
 - [What was worth the time, what was not]
