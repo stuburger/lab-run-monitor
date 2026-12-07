@@ -22,9 +22,13 @@ test('an incubator failure shows why, what the instrument reported, and a retry'
   await expect(card.getByTestId('failure-detail')).toContainText(
     'chamber did not reach 37.0C',
   )
-  await expect(card.getByTestId('failure-code')).toHaveText('SETPOINT_NOT_REACHED')
+  await expect(card.getByTestId('failure-code')).toHaveText(
+    'SETPOINT_NOT_REACHED',
+  )
   for (const key of ['target_c', 'actual_c', 'door_cycles'])
-    await expect(card.locator(`[data-testid="context-row"][data-key="${key}"]`)).toBeVisible()
+    await expect(
+      card.locator(`[data-testid="context-row"][data-key="${key}"]`),
+    ).toBeVisible()
 })
 
 test('retrying an incubator failure: requested, then dispatched, then history', async ({
@@ -53,7 +57,9 @@ test('a plate reader failure that cannot be retried offers a fault report, not a
   await expect(card.getByTestId('retry-button')).toHaveCount(0)
   await expect(card).toContainText('will fail the same way')
   await expect(card.getByTestId('copy-report')).toBeVisible()
-  await expect(card.locator('[data-testid="context-row"][data-key="service_ticket"]')).toBeVisible()
+  await expect(
+    card.locator('[data-testid="context-row"][data-key="service_ticket"]'),
+  ).toBeVisible()
 })
 
 test('a liquid handler failure shows its own context keys, unannounced', async ({
@@ -61,13 +67,17 @@ test('a liquid handler failure shows its own context keys, unannounced', async (
 }) => {
   const card = await failRun(page, 'fill_buffer_plate')
   for (const key of ['channel', 'tip_box', 'wells_remaining'])
-    await expect(card.locator(`[data-testid="context-row"][data-key="${key}"]`)).toBeVisible()
+    await expect(
+      card.locator(`[data-testid="context-row"][data-key="${key}"]`),
+    ).toBeVisible()
 })
 
 test('clicking a red bar selects its failure card', async ({ page }) => {
   const card = await failRun(page, 'warm_reagent_plate')
   await page
-    .locator('[data-testid="bar"][data-step="warm_reagent_plate"][data-attempt="1"]')
+    .locator(
+      '[data-testid="bar"][data-step="warm_reagent_plate"][data-attempt="1"]',
+    )
     .click()
   await expect(card).toHaveAttribute('data-selected', 'true')
   await expect(card).toBeInViewport()

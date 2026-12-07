@@ -1,6 +1,12 @@
 // api.ts: what a caller is told when the simulator answers with an error.
 import { afterEach, describe, expect, test, vi } from 'vitest'
-import { createRun, fetchSnapshot, retryStep } from '../src/lib/api'
+import {
+  createRun,
+  fetchSnapshot,
+  fetchWorkflow,
+  listRuns,
+  retryStep,
+} from '../src/lib/api'
 
 afterEach(() => {
   vi.unstubAllGlobals()
@@ -109,5 +115,71 @@ describe('retryStep', () => {
       }),
     )
     await expect(retryStep('r-1', 'warm_reagent_plate', 1)).rejects.toThrow()
+  })
+})
+
+// The workflow before a run exists (decisions.md O21). GET /workflows is the
+// provided endpoint and sends Go's field names.
+describe('fetchWorkflow', () => {
+  test('maps the definition to step ids, devices and dependencies', async () => {
+    vi.stubGlobal(
+      'fetch',
+      vi.fn(
+        async () =>
+          new Response(
+            JSON.stringify({
+              devices: ['liquid-handler-1'],
+              steps: [
+                {
+                  ID: 'a',
+                  DeviceID: 'liquid-handler-1',
+                  Duration: 2e9,
+                  DependsOn: null,
+                },
+                {
+                  ID: 'b',
+                  DeviceID: 'liquid-handler-1',
+                  Duration: 2e9,
+                  DependsOn: ['a'],
+                },
+              ],
+            }),
+          ),
+      ),
+    )
+    expect(await fetchWorkflow()).toEqual([
+      { id: 'a', deviceId: 'liquid-handler-1', dependsOn: [] },
+      { id: 'b', deviceId: 'liquid-handler-1', dependsOn: ['a'] },
+    ])
+  })
+
+  test('a body that is not a workflow throws', async () => {
+    vi.stubGlobal(
+      'fetch',
+      vi.fn(async () => new Response(JSON.stringify({ steps: 'no' }))),
+    )
+    await expect(fetchWorkflow()).rejects.toThrow()
+  })
+})
+
+// The runs rail (decisions.md O22).
+describe('listRuns', () => {
+  test('newest first', async () => {
+    vi.stubGlobal(
+      'fetch',
+      vi.fn(
+        async () =>
+          new Response(
+            JSON.stringify({
+              runs: [
+                { id: 'r-2', status: 'completed' },
+                { id: 'r-10', status: 'running' },
+                { id: 'r-9', status: 'blocked' },
+              ],
+            }),
+          ),
+      ),
+    )
+    expect((await listRuns()).map((r) => r.id)).toEqual(['r-10', 'r-9', 'r-2'])
   })
 })

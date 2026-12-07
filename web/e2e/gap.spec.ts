@@ -12,7 +12,9 @@ test('a resume the buffer cannot serve is admitted, then repaired from the snaps
   await page.getByTestId('start-run').click()
 
   // The server says so with a gap frame, and the screen keeps it (O3).
-  await expect(page.getByTestId('gap-line').first()).toBeVisible({ timeout: 60_000 })
+  await expect(page.getByTestId('gap-line').first()).toBeVisible({
+    timeout: 60_000,
+  })
   const banner = page.getByTestId('connection-banner')
   await expect(banner).toHaveAttribute('data-status', 'gap')
 
@@ -20,11 +22,14 @@ test('a resume the buffer cannot serve is admitted, then repaired from the snaps
   await expect(page.getByTestId('run-status')).toContainText('completed', {
     timeout: 90_000,
   })
-  const drawn = await page.getByTestId('bar').evaluateAll((nodes) =>
-    nodes.map((n) => n.getAttribute('data-status')),
-  )
+  const drawn = await page
+    .getByTestId('bar')
+    .evaluateAll((nodes) => nodes.map((n) => n.getAttribute('data-status')))
   expect(drawn, 'a step the gap hid was never drawn').toHaveLength(7)
-  expect(drawn.every((s) => s === 'done'), 'a bar the gap hid never ended').toBe(true)
+  expect(
+    drawn.every((s) => s === 'done'),
+    'a bar the gap hid never ended',
+  ).toBe(true)
 
   // The loss is permanent, so the banner still says part of the run is missing.
   await expect(banner).toHaveAttribute('data-status', 'gap')

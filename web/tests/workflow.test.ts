@@ -11,6 +11,7 @@ import {
   createRunState,
   selectFailures,
   selectWorkflow,
+  workflowFromDefinition,
 } from '../src/lib/runState'
 import type { LabEvent, RunState } from '../src/lib/runState'
 
@@ -137,5 +138,27 @@ describe('what a failure is holding up', () => {
   test('history holds nothing up', () => {
     const [f] = selectFailures(fold(RUN, created()))
     expect(f!.holdingUp).toEqual([])
+  })
+})
+
+describe('the workflow before a run', () => {
+  test('laid out from the definition alone, every step pending', () => {
+    const wf = workflowFromDefinition(
+      STEPS.map(([id, deviceId, deps]) => ({
+        id,
+        deviceId,
+        dependsOn: deps ?? [],
+      })),
+    )
+    expect(wf.nodes.map((n) => [n.stepId, n.column, n.status])).toEqual([
+      ['fill_sample_plate', 0, 'pending'],
+      ['incubate_samples', 1, 'pending'],
+      ['fill_reagent_plate', 1, 'pending'],
+      ['fill_buffer_plate', 1, 'pending'],
+      ['warm_reagent_plate', 2, 'pending'],
+      ['combine', 3, 'pending'],
+      ['read_plate', 4, 'pending'],
+    ])
+    expect(wf.edges).toEqual(selectWorkflow(created()).edges)
   })
 })

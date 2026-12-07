@@ -38,7 +38,9 @@ test('a run started as "plate reader fails" fails read_plate and blocks', async 
     timeout: 45_000,
   })
   await expect(
-    page.locator('[data-testid="bar"][data-step="read_plate"][data-attempt="1"]'),
+    page.locator(
+      '[data-testid="bar"][data-step="read_plate"][data-attempt="1"]',
+    ),
   ).toHaveAttribute('data-status', 'failed')
 })
 
@@ -74,9 +76,13 @@ test('hovering a bar highlights its log lines, and a line its bar', async ({
     '[data-testid="bar"][data-step="combine"][data-attempt="1"]',
   )
   await bar.hover()
-  const lit = page.locator('[data-testid="event-line"][data-highlighted="true"]')
+  const lit = page.locator(
+    '[data-testid="event-line"][data-highlighted="true"]',
+  )
   await expect(lit).not.toHaveCount(0)
-  for (const k of await lit.evaluateAll((ns) => ns.map((n) => n.getAttribute('data-k'))))
+  for (const k of await lit.evaluateAll((ns) =>
+    ns.map((n) => n.getAttribute('data-k')),
+  ))
     expect(k).toBe('combine#1')
 
   await page
@@ -84,7 +90,9 @@ test('hovering a bar highlights its log lines, and a line its bar', async ({
     .first()
     .hover()
   await expect(
-    page.locator('[data-testid="bar"][data-step="read_plate"][data-attempt="1"]'),
+    page.locator(
+      '[data-testid="bar"][data-step="read_plate"][data-attempt="1"]',
+    ),
   ).toHaveAttribute('data-highlighted', 'true')
   await expect(bar).toHaveAttribute('data-highlighted', 'false')
 })
