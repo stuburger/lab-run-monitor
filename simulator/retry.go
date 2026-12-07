@@ -136,7 +136,12 @@ func handleRetry(w http.ResponseWriter, req *http.Request, run *Run, stepID stri
 	var body retryRequest
 	dec := json.NewDecoder(req.Body)
 	dec.DisallowUnknownFields()
-	if err := dec.Decode(&body); err != nil && !errors.Is(err, io.EOF) {
+	err := dec.Decode(&body)
+	if err == nil && dec.More() {
+		// Data after the object: refused, not silently ignored (code review #8).
+		err = errors.New("trailing data after the JSON object")
+	}
+	if err != nil && !errors.Is(err, io.EOF) {
 		writeJSON(w, http.StatusBadRequest, retryRefused{
 			Error:   "bad_request",
 			Message: "The body must be empty or a JSON object like {\"attempt\": 1}.",

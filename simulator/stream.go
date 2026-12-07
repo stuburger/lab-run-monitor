@@ -31,23 +31,22 @@ type Stream struct {
 	subSize int // capacity of each subscriber's channel
 }
 
-// minSubSize is the smallest subscriber channel. A tick publishes a handful
-// of events at once, so a tiny buffer (REPLAY_BUFFER_SIZE=2) must not make a
-// tiny channel and disconnect healthy viewers on every burst.
+// minSubSize is the capacity of every subscriber's channel: how far behind a
+// subscriber may fall before it is closed and resumes from the buffer. Large
+// enough that a tick's burst never disconnects a healthy viewer; fixed, not
+// scaled with the buffer, because falling behind costs nothing the buffer
+// cannot replay, while a larger channel costs memory per viewer (code
+// review #6).
 const minSubSize = 256
 
 func NewStream(bufSize int) *Stream {
 	if bufSize < 1 {
 		bufSize = 1
 	}
-	// A subscriber is disconnected once it is subSize events behind. Making
-	// that at least bufSize means a subscriber is never dropped while the
-	// buffer could still have replayed everything it is missing.
-	subSize := max(bufSize, minSubSize)
 	return &Stream{
 		buf:     make([]Event, bufSize),
 		subs:    map[int]chan Event{},
-		subSize: subSize,
+		subSize: minSubSize,
 	}
 }
 
