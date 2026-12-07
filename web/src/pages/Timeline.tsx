@@ -20,12 +20,18 @@ export function Timeline({
   now,
   t0,
   knownUntil = null,
+  highlight = null,
+  onHover,
 }: {
   tracks: Track[]
   now: number
   t0: number | null
   /** Epoch ms the screen stopped being updated; null while it is. */
   knownUntil?: number | null
+  /** `step#attempt` to highlight, from the debug event log (O17). */
+  highlight?: string | null
+  /** Called with the hovered bar's `step#attempt`, or null on leave. */
+  onHover?: (key: string | null) => void
 }) {
   const origin = t0 ?? now
   const x = timeScale(origin, now, WIDTH)
@@ -84,8 +90,11 @@ export function Timeline({
                       data-refused={a.refused ? 'true' : 'false'}
                       data-start={String(start)}
                       data-end={a.endedAt === null ? '' : String(a.endedAt)}
+                      data-highlighted={highlight === `${a.stepId}#${a.attempt}` ? 'true' : 'false'}
+                      onMouseEnter={onHover && (() => onHover(`${a.stepId}#${a.attempt}`))}
+                      onMouseLeave={onHover && (() => onHover(null))}
                       title={`${a.stepId} (attempt ${a.attempt}) — ${a.status}`}
-                      className={`absolute top-2 h-7 rounded text-[10px] leading-7 px-1 overflow-hidden whitespace-nowrap ${barTone(a.status)}`}
+                      className={`absolute top-2 h-7 rounded text-[10px] leading-7 px-1 overflow-hidden whitespace-nowrap ${barTone(a.status)}${highlight === `${a.stepId}#${a.attempt}` ? ' ring-2 ring-amber-500 z-10' : ''}`}
                       style={{ left, width }}
                     >
                       {a.stepId}

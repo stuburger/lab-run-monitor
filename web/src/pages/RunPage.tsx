@@ -3,6 +3,8 @@
 import { useCallback, useEffect, useRef, useState } from 'react'
 import { Banner } from '../components/Banner'
 import { Timeline } from '../pages/Timeline'
+import { EventLog } from '../pages/EventLog'
+import { SCENARIOS } from '../lib/scenarios'
 import { createRun, fetchSnapshot, startRun } from '../lib/api'
 import { connect } from '../lib/socket'
 import type { SocketHandle } from '../lib/socket'
@@ -29,6 +31,28 @@ export function RunPage() {
   const stateRef = useRef(state)
   stateRef.current = state
   const socket = useRef<SocketHandle | null>(null)
+
+  // Debug view (decisions.md O17): the event log and the scenario picker.
+  // On with ?debug or the header toggle; the toggle is remembered.
+  const [debug, setDebug] = useState(() => {
+    if (new URLSearchParams(location.search).has('debug')) return true
+    try {
+      return localStorage.getItem('debug') === '1'
+    } catch {
+      return false
+    }
+  })
+  const toggleDebug = () =>
+    setDebug((d) => {
+      try {
+        localStorage.setItem('debug', d ? '0' : '1')
+      } catch {
+        // storage unavailable: the toggle still works for this page
+      }
+      return !d
+    })
+  const [scenario, setScenario] = useState('default')
+  const [highlight, setHighlight] = useState<string | null>(null)
 
   // When the screen stopped being updated, for the washed-out end of a
   // running bar (decisions.md O11). Kept here: runState has no clock.
@@ -80,8 +104,8 @@ export function RunPage() {
           // replaced inside the gap are not in the snapshot.
           if (isGapFrame(msg)) {
             void fetchSnapshot(runId)
-              .then((snap) => {
-                if (alive.current) setState((s) => applySnapshot(s, snap))
+              .then((fresh) => {
+                if (alive.current) setState((s) => applySnapshot(s, fresh))
               })
               .catch(() => {}) // the gap banner already says the record is incomplete
           }
@@ -110,10 +134,14 @@ export function RunPage() {
   }, [due])
 
   const onStart = useCallback(async () => {
-    const id = await createRun()
+    // Outside debug, the simulator's FAIL_STEP decides, as before (P7).
+    const failStep = debug
+      ? SCENARIOS.find((s) => s.id === scenario)?.failStep
+      : undefined
+    const id = await createRun(failStep)
     setRunId(id)
     await startRun(id)
-  }, [])
+  }, [debug, scenario])
 
   const tracks = selectTracks(state)
   const t0 = tracks
@@ -132,9 +160,32 @@ export function RunPage() {
           {runId ? `${runId} — ${selectRunStatus(state)}` : 'no run'}
         </span>
         <button
+          data-testid="debug-toggle"
+          aria-pressed={debug}
+          onClick={toggleDebug}
+          className={`ml-auto rounded border px-2 py-1 text-xs ${debug ? 'border-amber-500 bg-amber-50 text-amber-900' : 'border-slate-300 text-slate-600'}`}
+        >
+          Debug
+        </button>
+        {debug && (
+          <select
+            data-testid="scenario"
+            aria-label="Run to start"
+            value={scenario}
+            onChange={(e) => setScenario(e.target.value)}
+            className="rounded border border-slate-300 px-2 py-1 text-sm"
+          >
+            {SCENARIOS.map((s) => (
+              <option key={s.id} value={s.id}>
+                {s.label}
+              </option>
+            ))}
+          </select>
+        )}
+        <button
           data-testid="start-run"
           onClick={onStart}
-          className="ml-auto rounded bg-slate-900 px-3 py-1.5 text-sm text-white"
+          className="rounded bg-slate-900 px-3 py-1.5 text-sm text-white"
         >
           Start a run
         </button>
@@ -143,7 +194,18 @@ export function RunPage() {
       {/* No run, nothing to be connected to (decisions.md O14). */}
       {runId && <Banner connection={selectConnection(state)} />}
 
-      <Timeline tracks={tracks} now={now} t0={t0} knownUntil={knownUntil} />
+      <Timeline
+        tracks={tracks}
+        now={now}
+        t0={t0}
+        knownUntil={knownUntil}
+        highlight={debug ? highlight : null}
+        onHover={debug ? setHighlight : undefined}
+      />
+
+      {debug && (
+        <EventLog state={state} t0={t0} highlight={highlight} onHover={setHighlight} />
+      )}
     </div>
   )
 }

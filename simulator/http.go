@@ -2,6 +2,8 @@ package main
 
 import (
 	"encoding/json"
+	"errors"
+	"io"
 	"net/http"
 	"sort"
 	"strings"
@@ -73,16 +75,57 @@ func (s *Server) listRuns(w http.ResponseWriter, _ *http.Request) {
 	writeJSON(w, http.StatusOK, map[string]any{"runs": out})
 }
 
-func (s *Server) createRun(w http.ResponseWriter, _ *http.Request) {
+// createRun makes a run. The body is optional: {"fail_step": "<step id>"}
+// chooses which step fails once, on attempt 1, for this run only; "" means a
+// clean run. Without it, FAIL_STEP applies. This lets every failure scenario
+// run against one simulator, from the browser or a test (decisions.md P7).
+func (s *Server) createRun(w http.ResponseWriter, req *http.Request) {
+	var body struct {
+		FailStep *string `json:"fail_step"`
+	}
+	dec := json.NewDecoder(req.Body)
+	dec.DisallowUnknownFields()
+	err := dec.Decode(&body)
+	if err == nil && dec.More() {
+		err = errors.New("trailing data after the JSON object")
+	}
+	if err != nil && !errors.Is(err, io.EOF) {
+		writeJSON(w, http.StatusBadRequest, map[string]string{
+			"error":   "bad_request",
+			"message": `The body must be empty or a JSON object like {"fail_step": "read_plate"}.`,
+		})
+		return
+	}
+	failAt := s.cfg.FailStep
+	if body.FailStep != nil {
+		failAt = *body.FailStep
+	}
+	if failAt != "" && !inWorkflow(defaultWorkflow, failAt) {
+		writeJSON(w, http.StatusBadRequest, map[string]string{
+			"error":   "unknown_step",
+			"message": "fail_step must be a step of the workflow, or empty for a clean run.",
+		})
+		return
+	}
+
 	s.mu.Lock()
 	id := "r-" + itoa(len(s.order)+1)
 	stream := NewStream(s.cfg.ReplayBufferSize)
-	r := NewRun(id, defaultWorkflow, stream, s.cfg.FailStep)
+	r := NewRun(id, defaultWorkflow, stream, failAt)
 	s.streams[id] = stream
 	s.runs[id] = r
 	s.order = append(s.order, id)
 	s.mu.Unlock()
 	writeJSON(w, http.StatusCreated, map[string]string{"id": id})
+}
+
+func inWorkflow(defs []StepDef, id string) bool {
+	for _, d := range defs {
+		if d.ID == id {
+			return true
+		}
+	}
+	return false
 }
 
 func (s *Server) startRun(w http.ResponseWriter, req *http.Request) {

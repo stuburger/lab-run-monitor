@@ -13,8 +13,21 @@ async function read<T>(r: Response, schema: z.ZodType<T>): Promise<T> {
   return schema.parse(await r.json())
 }
 
-export async function createRun(): Promise<string> {
-  const r = await fetch(`${BASE}/runs`, { method: 'POST' })
+/**
+ * Create a run. `failStep` chooses which step fails once, on attempt 1, for
+ * this run only; '' is a clean run. Left out, the simulator's FAIL_STEP
+ * applies (decisions.md P7).
+ */
+export async function createRun(failStep?: string): Promise<string> {
+  const r = await fetch(`${BASE}/runs`, {
+    method: 'POST',
+    ...(failStep === undefined
+      ? {}
+      : {
+          headers: { 'Content-Type': 'application/json' },
+          body: JSON.stringify({ fail_step: failStep }),
+        }),
+  })
   return (await read(r, CreatedRunSchema)).id
 }
 

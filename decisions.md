@@ -26,7 +26,7 @@ about what the screen may honestly claim, which depends on knowing which
 events produce which screen.
 
 ### P3. Should a run be startable from a template (clean, incubator fails, not retryable) for smoke testing?
-**Accepted 2026-12-06.** No. `FAIL_STEP` and the chaos knobs are read once
+**Superseded by P7, 2026-12-07.** Was: No. `FAIL_STEP` and the chaos knobs are read once
 per process, so templates mean changing `POST /runs` and the engine for a
 debugging aid. Restarting the simulator with a knob does the same job.
 
@@ -59,6 +59,25 @@ not a by-product.
 - Consequence: every decision updates the code, `decisions.md`, the
   artifact's decision record and its As built diagrams together.
 - `NOTES.md` states this as a goal of the submission.
+
+### P7. Should a run be startable with a chosen failure, from the browser and from tests?
+**Accepted 2026-12-07.** Yes. Reverses P3.
+- Why P3 was wrong: `NewRun` already takes the failing step per run; only
+  `http.go` read it from `FAIL_STEP`, once per process. The change is
+  `createRun` alone.
+- `POST /runs` takes an optional body `{"fail_step": "<step id>"}`; `""` is a
+  clean run; left out, `FAIL_STEP` applies. A step not in the workflow is 400
+  `unknown_step`; a malformed body, an unknown field or trailing data is 400
+  `bad_request`. `api.ts` `createRun(failStep?)` sends it.
+- The debug view (O17) has a scenario picker: simulator default, clean, and
+  one failure per instrument the README names (incubator, liquid handler,
+  plate reader). The chaos settings stay env vars: they are about the
+  connection, not the run.
+- Not built: new workflow files. The three failures cover every instrument in
+  the one workflow; another workflow would test layout, not failures.
+- Tests: `runs_test.go` (`TestCreateRunChoosesItsFailure`, 7 cases);
+  `api.test.ts` ("createRun"); `e2e/debug.spec.ts` (a plate reader run blocks,
+  a clean run completes). Passing.
 
 ---
 
@@ -316,12 +335,49 @@ Implemented in `selectConnection`, most serious first:
 - Tests: `runState.connection.test.ts`.
 
 ### O15. Between a 202 from the retry endpoint and the `step.dispatched` that confirms it, what does the screen show, and what if the dispatch never comes?
-**Proposed.** Mark the step "retry requested", keyed by `next_attempt`, and
-disable the control until that dispatch arrives. Say so if it does not
-arrive within a set time.
+**Accepted 2026-12-07.** Tests written; not implemented yet.
+- While the request is in flight the button reads "Requesting…", disabled.
+- On 202 the card says "Retry requested: waiting for attempt n to start",
+  button disabled, until `step.dispatched` for `next_attempt` arrives; then
+  the failure becomes a history line.
+- No dispatch after 10 s: "The server accepted the retry; this screen has not
+  seen attempt n start." It does not claim the retry failed.
+- 409/400: the endpoint's `message` on the card. Not sent at all: "Retry not
+  sent", button enabled again.
+- The marker lives in `RunState` (`applyRetryRequested`), keyed by step and
+  `next_attempt`; the 10 s clock lives in `RunPage` (runState has no clock).
 
 ### O16. Where do failures live on screen, which are still actionable after a retry, and what does the screen offer instead of a button when `retryable` is false?
-**Proposed.** Open. The core of Problem 2.
+**Accepted 2026-12-07.** Tests written; not implemented yet.
+- A Failures panel above the timeline, one card per failed step; clicking a
+  red bar scrolls to its card. Not chosen: a popover on the bar (you must
+  know to click it); a detail drawer (a step before you learn why).
+- Actionable: only the latest attempt of a step, while `failed`. A failure
+  that was retried is history: one muted line ("attempt 1 failed:
+  SETPOINT_NOT_REACHED · retried, attempt 2 done").
+- A card: `detail` first, then device, attempt, when, `code`; `context` as a
+  generic key/value table, keys exactly as sent, so a new instrument's keys
+  appear with no code change.
+- `retryable: false`: no button. The card says retrying will fail the same
+  way and someone is needed at the instrument, and offers "Copy fault report"
+  (step, attempt, code, detail, context; the plate reader's context carries a
+  `service_ticket`).
+- `selectFailures(state)` returns what each card needs, including the action:
+  `retry`, `retry-requested` or `none`.
+- Not built: retry-all, acknowledging or dismissing a failure, notifications.
+
+### O17. How do we see what reached the browser during a live run?
+**Accepted 2026-12-07.** A debug view, off by default: a header toggle
+(remembered in `localStorage`) or `?debug`.
+- An event log under the timeline from `selectEvents(state)`: seq, time from
+  the first start, type, `step#attempt`, device, error code. Gap frames are
+  listed above it; connection, transport, resume position and highest seq
+  seen above that. O7 (keep every event) makes this nearly free.
+- Hovering a bar highlights its lines and a line its bar, as in the artifact.
+  `Timeline` takes optional `highlight` and `onHover` props.
+- The scenario picker (P7) lives here, so a scientist never sees it.
+- Tests: `e2e/debug.spec.ts` (6 specs: hidden by default, toggle remembered,
+  log in seq order, hover both ways). Passing.
 
 ---
 
