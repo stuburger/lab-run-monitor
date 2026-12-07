@@ -18,6 +18,7 @@ import {
   selectMissingSeq,
   selectResumeFrom,
   selectTracks,
+  selectAxisEnd,
 } from '../src/lib/runState'
 import type { LabEvent, RunState, Snapshot } from '../src/lib/runState'
 
@@ -156,18 +157,57 @@ describe('gap frame', () => {
 })
 
 describe('frames this client does not recognise', () => {
-  test('are ignored, not applied and not fatal', () => {
+  test('without a seq: ignored, not applied and not fatal', () => {
     const s = fold(CLEAN.slice(0, 5), open())
     for (const junk of [
       null,
       42,
       'x',
       {},
-      { type: 'run.resumed', seq: 6, at: '' },
       { type: 'step.started' },
+      { seq: 'six' },
     ]) {
       expect(applyMessage(s, junk)).toBe(s)
     }
+  })
+
+  // A newer server may send an event type this code has never seen. It still
+  // took a seq, so treating it as never received leaves a hole no reconnect
+  // can fill (code review F9 #2).
+  const newer = {
+    seq: 6,
+    run_id: 'r-1',
+    type: 'step.paused',
+    at: '2026-12-07T10:00:00Z',
+  }
+
+  test('with a seq: counted as received, so the resume position moves past it', () => {
+    const s = fold([...CLEAN.slice(0, 5), newer, ...CLEAN.slice(6, 8)], open())
+    expect(selectResumeFrom(s)).toBe(8)
+  })
+
+  test('with a seq: never reported missing, and the screen stays live', () => {
+    const s = fold(
+      [...CLEAN.slice(0, 5), newer, ...CLEAN.slice(6, 6 + HOLE_AFTER + 2)],
+      open(),
+    )
+    expect(selectMissingSeq(s)).toBeNull()
+    expect(selectConnection(s).status).toBe('live')
+  })
+
+  test('with a seq: nothing is drawn from it', () => {
+    const before = fold(CLEAN.slice(0, 5), open())
+    expect(selectTracks(applyMessage(before, newer))).toEqual(
+      selectTracks(before),
+    )
+  })
+
+  test("with a seq but another run's id: not ours, ignored", () => {
+    const s = applySnapshot(open(), {
+      seq: 0,
+      run: { id: 'r-1', status: 'running', steps: [] },
+    })
+    expect(applyMessage(s, { ...newer, run_id: 'r-2' })).toBe(s)
   })
 })
 
@@ -305,6 +345,34 @@ describe('snapshot refetch after a gap (O10)', () => {
     expect(find(s, 'warm_reagent_plate', 2)?.status).toBe('done')
     expect(find(s, 'warm_reagent_plate', 1)?.endedAt).toBeNull()
     expect(selectConnection(s).status).toBe('gap')
+  })
+
+  // Same gap. Attempt 1 has only step.started, but attempt 2 exists, and only
+  // a retry of a failed attempt makes one: attempt 1 ended, failed, at a time
+  // the gap took. Drawn running to now, it grew forever and kept the axis
+  // moving after the run completed (code review F9 #1).
+  test('an attempt replaced inside the gap is not left running', () => {
+    const s = applySnapshot(
+      fold(
+        [
+          ...CLEAN.slice(0, 16),
+          { type: 'gap', from: 16, earliest: 22 },
+          ...CLEAN.filter((e) => e.seq >= 22),
+        ],
+        open(),
+      ),
+      snapshotAt(28),
+    )
+    expect(find(s, 'warm_reagent_plate', 1)).toMatchObject({
+      status: 'failed',
+      endedAt: null,
+      endLost: true,
+    })
+    expect(selectAxisEnd(s)).not.toBeNull()
+  })
+
+  test('an attempt with no later attempt keeps its end open, not lost', () => {
+    expect(find(gapA(), 'fill_reagent_plate', 1)?.endLost).toBe(false)
   })
 })
 

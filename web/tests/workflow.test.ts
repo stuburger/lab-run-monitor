@@ -115,6 +115,17 @@ describe('the workflow', () => {
     expect(node(s, 'fill_sample_plate')).toMatchObject({ status: 'done' })
   })
 
+  test('a step refused because its device is busy is still pending', () => {
+    const s = fold(upTo(6), created()) // seq 6: fill_buffer_plate refused
+    expect(node(s, 'fill_buffer_plate')).toMatchObject({
+      status: 'pending',
+      attempt: 0,
+    })
+    expect(node(s, 'fill_reagent_plate')).toMatchObject({
+      status: 'dispatched',
+    })
+  })
+
   test('a retry moves the step on to its new attempt', () => {
     const s = fold(RUN, created())
     expect(node(s, 'warm_reagent_plate')).toMatchObject({

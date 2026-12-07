@@ -1,5 +1,6 @@
 // The workflow before a run (decisions.md O21), and the runs rail (O22).
 import { expect, test } from '@playwright/test'
+import type { Page } from '@playwright/test'
 
 test('with no run, the workflow is still drawn, every step pending', async ({
   page,
@@ -53,4 +54,80 @@ test('choosing a run in the rail opens it', async ({ page }) => {
   await expect(
     page.locator('[data-testid="failure-card"][data-step="read_plate"]'),
   ).toBeVisible()
+})
+
+// Answers that arrive after the person has moved to another run belong to the
+// run they were asked for (code review F9 #4, #5).
+test.describe('answers that arrive after switching runs', () => {
+  async function blockedRun(page: Page): Promise<string> {
+    await page.getByTestId('scenario').selectOption('warm_reagent_plate')
+    await page.getByTestId('start-run').click()
+    await expect(page.getByTestId('run-status')).toContainText('blocked', {
+      timeout: 45_000,
+    })
+    return new URL(page.url()).searchParams.get('run')!
+  }
+
+  test("a retry's answer stays with the run it was sent for", async ({
+    page,
+  }) => {
+    await page.goto('/?debug')
+    const a = await blockedRun(page)
+    const b = await blockedRun(page)
+    await page.locator(`[data-testid="run-link"][data-run="${a}"]`).click()
+    await expect(page.getByTestId('run-status')).toContainText(`${a} — blocked`)
+
+    // Hold the 202 until after the switch.
+    await page.route('**/steps/*/retry', async (route) => {
+      await new Promise((r) => setTimeout(r, 1_500))
+      await route.continue()
+    })
+    await page.getByTestId('retry-button').click()
+    await page.locator(`[data-testid="run-link"][data-run="${b}"]`).click()
+    await expect(page.getByTestId('run-status')).toContainText(`${b} — blocked`)
+    await page.waitForTimeout(2_500)
+
+    const card = page.locator(
+      '[data-testid="failure-card"][data-step="warm_reagent_plate"]',
+    )
+    await expect(card).toHaveAttribute('data-action', 'retry')
+    await expect(card.getByTestId('retry-button')).toBeEnabled()
+  })
+
+  test('a late "no such run" does not close the run opened since', async ({
+    page,
+    request,
+  }) => {
+    const created = await request.post('http://localhost:5002/runs', {
+      data: { fail_step: '' },
+    })
+    const { id } = (await created.json()) as { id: string }
+    await page.route('**/runs/r-99999', async (route) => {
+      await new Promise((r) => setTimeout(r, 1_500))
+      await route.fulfill({ status: 404, body: '{"error":"no such run"}' })
+    })
+    await page.goto('/?run=r-99999')
+    await page.locator(`[data-testid="run-link"][data-run="${id}"]`).click()
+    await page.waitForTimeout(2_500)
+    await expect(page).toHaveURL(new RegExp(`run=${id}(&|$)`))
+    await expect(page.getByTestId('run-status')).toContainText(id)
+  })
+})
+
+// Starting a run the simulator refuses (code review F9 #7).
+test('a run the simulator will not create says so', async ({ page }) => {
+  await page.route('**/runs', async (route) => {
+    if (route.request().method() !== 'POST') return route.continue()
+    await route.fulfill({
+      status: 400,
+      contentType: 'application/json',
+      body: '{"error":"unknown_step","message":"fail_step must be a step of the workflow."}',
+    })
+  })
+  await page.goto('/')
+  await page.getByTestId('start-run').click()
+  await expect(page.getByTestId('start-error')).toContainText(
+    'Could not start a run',
+  )
+  await expect(page.getByTestId('run-status')).toHaveText('no run')
 })

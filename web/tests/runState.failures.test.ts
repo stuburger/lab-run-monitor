@@ -53,6 +53,18 @@ describe('which failures are actionable', () => {
     })
   })
 
+  // A retry claimed elsewhere, then refused while the device is busy: nothing
+  // has been sent to the instrument yet (code review F9 #9, O15).
+  test('a retry refused because the device is busy is not yet history', () => {
+    const refused = {
+      ...RUN.find((e) => e.seq === 19)!,
+      seq: 19,
+      type: 'step.refused' as const,
+    }
+    const [f] = selectFailures(fold([...upTo(18), refused]))
+    expect(f).toMatchObject({ attempt: 1, superseded: false })
+  })
+
   test('once the retry is dispatched, the failure is history', () => {
     const [f] = selectFailures(fold(upTo(19)))
     expect(f).toMatchObject({

@@ -58,6 +58,19 @@ describe('dispatched and refused attempts', () => {
     }
     expect(find(s, 'fill_buffer_plate', 1)!.refused).toBe(true)
   })
+
+  // step.refused means the device was busy: the engine still holds the step
+  // pending. Only step.dispatched sends it (code review F9 #9).
+  test('a refusal alone is not a dispatch', () => {
+    const s = fold(CLEAN.slice(0, 6)) // seq 6: fill_buffer_plate refused, never dispatched
+    expect(find(s, 'fill_buffer_plate', 1)!.dispatched).toBe(false)
+    expect(find(s, 'fill_reagent_plate', 1)!.dispatched).toBe(true)
+  })
+
+  test('the dispatch that follows a refusal makes it dispatched', () => {
+    const s = fold(CLEAN.slice(0, 10)) // seq 10: fill_buffer_plate dispatched
+    expect(find(s, 'fill_buffer_plate', 1)!.dispatched).toBe(true)
+  })
 })
 
 describe('an event for an attempt never seen (O9)', () => {

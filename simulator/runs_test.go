@@ -42,6 +42,10 @@ func TestCreateRunChoosesItsFailure(t *testing.T) {
 		{"a step not in the workflow is refused", "", `{"fail_step":"make_coffee"}`, 400, "", "unknown_step"},
 		{"an unknown field is refused", "", `{"failstep":"read_plate"}`, 400, "", "bad_request"},
 		{"trailing data is refused", "", `{"fail_step":"read_plate"} {}`, 400, "", "bad_request"},
+		// FAIL_STEP is the operator's setting, not the caller's request: a typo
+		// there must not refuse every run (code review F9 #7). It names no
+		// step, so the run has no failure, as before P7.
+		{"a FAIL_STEP not in the workflow still creates the run", "warm_reagent", "", 201, "warm_reagent", ""},
 	}
 	for _, c := range cases {
 		t.Run(c.name, func(t *testing.T) {
@@ -71,4 +75,30 @@ func TestCreateRunChoosesItsFailure(t *testing.T) {
 			}
 		})
 	}
+}
+
+// Listing runs while they move (code review F9 #3). The runs rail polls
+// GET /runs every 2 s from every tab, and the engine writes Run.Status under
+// Run.Mu. Run with -race.
+func TestListRunsWhileARunMoves(t *testing.T) {
+	srv := NewServer(Config{ReplayBufferSize: 64})
+	ts := httptest.NewServer(srv.Routes())
+	defer ts.Close()
+	_, out := postRun(t, ts.URL, `{"fail_step":""}`)
+	r := srv.run(out["id"].(string))
+
+	done := make(chan struct{})
+	go func() {
+		defer close(done)
+		for i := 0; i < 20; i++ {
+			res, err := http.Get(ts.URL + "/runs")
+			if err != nil {
+				t.Error(err)
+				return
+			}
+			res.Body.Close()
+		}
+	}()
+	r.Start() // writes Status under r.Mu while the list is read
+	<-done
 }
