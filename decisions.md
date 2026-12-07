@@ -407,8 +407,11 @@ all are fixed:
       ADR (keep decisions, tabs and screens; reorganise around them).
       Done 2026-12-07 (version 17): Start here, How it works, Screens (four
       groups), Sequences, Decisions (log, P, O, F1–F8), Verification, Reference.
-- [ ] Restyle the artifact after automata.tech's visual language (palette,
+- [x] Restyle the artifact after automata.tech's visual language (palette,
       type, spacing). Not their logo or name as branding: the page is mine,
       about their exercise, and must not pass as theirs.
+      Done 2026-12-07 (version 18): their published tokens (JetBrains Mono
+      headings, Roboto body, graphite and whitesmoke neutrals, action pink).
+      The page says it is not an Automata page.
 - [x] O11, O13 decided and implemented. F7 deferred, in `NOTES.md` question 2.
 - [x] `ai/export.py` written. Run it on the final transcript at submission.
