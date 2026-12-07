@@ -5,7 +5,14 @@ import { Banner } from '../components/Banner'
 import { Timeline } from '../pages/Timeline'
 import { EventLog } from '../pages/EventLog'
 import { SCENARIOS } from '../lib/scenarios'
-import { createRun, fetchSnapshot, retryStep, startRun } from '../lib/api'
+import {
+  HttpError,
+  createRun,
+  fetchSnapshot,
+  retryStep,
+  startRun,
+} from '../lib/api'
+import { Workflow } from '../pages/Workflow'
 import { Failures, failureKey } from '../pages/Failures'
 import type { RetryUi } from '../pages/Failures'
 import { connect } from '../lib/socket'
@@ -26,12 +33,19 @@ import {
   selectResumeFrom,
   selectRunStatus,
   selectTracks,
+  selectWorkflow,
 } from '../lib/runState'
 import type { FailureView, RunState } from '../lib/runState'
 
 export function RunPage() {
   const [state, setState] = useState<RunState>(createRunState)
-  const [runId, setRunId] = useState<string | null>(null)
+  // The run is in the URL (?run=r-3), so a reload, a second tab or a link
+  // from a colleague lands on the same run (decisions.md O20).
+  const [runId, setRunId] = useState<string | null>(() =>
+    new URLSearchParams(location.search).get('run'),
+  )
+  // A run in the URL that this simulator does not have (404).
+  const [missingRun, setMissingRun] = useState<string | null>(null)
   const [now, setNow] = useState(() => Date.now())
   const stateRef = useRef(state)
   stateRef.current = state
@@ -62,7 +76,9 @@ export function RunPage() {
   // The failure surface (O15, O16): which card a bar click selected, and what
   // each retry request is doing. Keyed by step#attempt, reset per run.
   const [selected, setSelected] = useState<string | null>(null)
-  const [retryUi, setRetryUi] = useState<ReadonlyMap<string, RetryUi>>(new Map())
+  const [retryUi, setRetryUi] = useState<ReadonlyMap<string, RetryUi>>(
+    new Map(),
+  )
   const setUi = (k: string, ui: RetryUi) =>
     setRetryUi((m) => new Map(m).set(k, ui))
 
@@ -99,7 +115,14 @@ export function RunPage() {
         try {
           snap = await fetchSnapshot(runId)
           break
-        } catch {
+        } catch (err) {
+          // No such run: retrying cannot help. Say so and stop (O20).
+          if (err instanceof HttpError && err.status === 404) {
+            setMissingRun(runId)
+            setRunId(null)
+            setRunInUrl(null)
+            return
+          }
           await new Promise((r) => setTimeout(r, wait))
         }
       }
@@ -153,6 +176,8 @@ export function RunPage() {
       ? SCENARIOS.find((s) => s.id === scenario)?.failStep
       : undefined
     const id = await createRun(failStep)
+    setMissingRun(null)
+    setRunInUrl(id)
     setRunId(id)
     await startRun(id)
   }, [debug, scenario])
@@ -191,7 +216,11 @@ export function RunPage() {
       <header className="flex items-center gap-3">
         <h1 className="text-lg font-semibold">Lab run monitor</h1>
         <span data-testid="run-status" className="text-sm text-slate-600">
-          {runId ? `${runId} — ${selectRunStatus(state)}` : 'no run'}
+          {runId
+            ? `${runId} — ${selectRunStatus(state)}`
+            : missingRun
+              ? `no run ${missingRun} on this simulator`
+              : 'no run'}
         </span>
         <button
           data-testid="debug-toggle"
@@ -236,20 +265,39 @@ export function RunPage() {
         onRetry={(f) => void onRetry(f)}
       />
 
+      <Workflow
+        workflow={selectWorkflow(state)}
+        highlight={highlight}
+        onHover={setHighlight}
+      />
+
       <Timeline
         tracks={tracks}
         now={now}
         t0={t0}
         knownUntil={knownUntil}
         axisEnd={selectAxisEnd(state)}
-        highlight={debug ? highlight : null}
-        onHover={debug ? setHighlight : undefined}
+        highlight={highlight}
+        onHover={setHighlight}
         onSelect={setSelected}
       />
 
       {debug && (
-        <EventLog state={state} t0={t0} highlight={highlight} onHover={setHighlight} />
+        <EventLog
+          state={state}
+          t0={t0}
+          highlight={highlight}
+          onHover={setHighlight}
+        />
       )}
     </div>
   )
+}
+
+/** Put the run in the URL, or take it out, keeping every other parameter. */
+function setRunInUrl(id: string | null) {
+  const url = new URL(location.href)
+  if (id === null) url.searchParams.delete('run')
+  else url.searchParams.set('run', id)
+  history.replaceState(null, '', url)
 }

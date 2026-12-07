@@ -41,9 +41,16 @@ describe('which failures are actionable', () => {
   })
 
   test('a failure that cannot be retried offers no retry', () => {
-    const fatal = { ...failedWarm, error: { ...failedWarm.error!, retryable: false } }
+    const fatal = {
+      ...failedWarm,
+      error: { ...failedWarm.error!, retryable: false },
+    }
     const [f] = selectFailures(fold([...upTo(16), fatal]))
-    expect(f).toMatchObject({ retryable: false, action: 'none', superseded: false })
+    expect(f).toMatchObject({
+      retryable: false,
+      action: 'none',
+      superseded: false,
+    })
   })
 
   test('once the retry is dispatched, the failure is history', () => {
@@ -76,7 +83,7 @@ describe('which failures are actionable', () => {
 })
 
 describe('what a card shows', () => {
-  test('the instrument\'s detail, code and when it failed', () => {
+  test("the instrument's detail, code and when it failed", () => {
     const [f] = selectFailures(fold(upTo(17)))
     expect(f).toMatchObject({
       code: failedWarm.error!.code,
@@ -90,7 +97,11 @@ describe('what a card shows', () => {
       ...failedWarm,
       error: {
         ...failedWarm.error!,
-        context: { ...failedWarm.error!.context, rotor_rpm: 4200, lid: { closed: false } },
+        context: {
+          ...failedWarm.error!.context,
+          rotor_rpm: 4200,
+          lid: { closed: false },
+        },
       },
     }
     const [f] = selectFailures(fold([...upTo(16), novel]))
@@ -99,7 +110,9 @@ describe('what a card shows', () => {
 
   test('a failure with no context has an empty one, not a crash', () => {
     const { context: _, ...bare } = failedWarm.error!
-    const [f] = selectFailures(fold([...upTo(16), { ...failedWarm, error: bare }]))
+    const [f] = selectFailures(
+      fold([...upTo(16), { ...failedWarm, error: bare }]),
+    )
     expect(f!.context).toEqual({})
   })
 })
@@ -108,11 +121,18 @@ describe('between a retry request and the stream (O15)', () => {
   test('an accepted retry marks the failure "retry requested" until its dispatch', () => {
     const s = applyRetryRequested(fold(upTo(18)), 'warm_reagent_plate', 2)
     const [f] = selectFailures(s)
-    expect(f).toMatchObject({ superseded: false, action: 'retry-requested', nextAttempt: 2 })
+    expect(f).toMatchObject({
+      superseded: false,
+      action: 'retry-requested',
+      nextAttempt: 2,
+    })
   })
 
   test('the dispatch of that attempt ends the request', () => {
-    const s = fold(upTo(19).slice(18), applyRetryRequested(fold(upTo(18)), 'warm_reagent_plate', 2))
+    const s = fold(
+      upTo(19).slice(18),
+      applyRetryRequested(fold(upTo(18)), 'warm_reagent_plate', 2),
+    )
     const [f] = selectFailures(s)
     expect(f).toMatchObject({ superseded: true, action: 'none' })
   })

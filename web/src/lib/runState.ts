@@ -277,6 +277,106 @@ export interface FailureView {
   action: 'retry' | 'retry-requested' | 'none'
   /** The attempt an accepted retry will dispatch, while action is retry-requested. */
   nextAttempt?: number
+  /**
+   * Steps downstream of this one, in run order, that have not finished: what
+   * the failure is holding up. Empty for history, and without a snapshot (no
+   * definition to read `depends_on` from).
+   */
+  holdingUp: string[]
+}
+
+/** One step of the run's workflow, placed for drawing (decisions.md O19). */
+export interface WorkflowNode {
+  stepId: string
+  deviceId: string
+  /** 0 for a step with no dependencies; otherwise one after its latest dependency. */
+  column: number
+  /** Position within its column, in the order the run lists its steps. */
+  row: number
+  /** The latest attempt's status; `pending` before any attempt. */
+  status: AttemptStatus | 'pending'
+  /** The latest attempt; 0 before any. */
+  attempt: number
+}
+
+export interface Workflow {
+  nodes: WorkflowNode[]
+  /** One per dependency between two steps the run has. */
+  edges: { from: string; to: string }[]
+}
+
+/**
+ * The run's own workflow, from the snapshot's `depends_on` (decisions.md
+ * O19). Nothing before a snapshot: the stream does not carry the definition.
+ */
+export function selectWorkflow(state: RunState): Workflow {
+  return cached(workflowCache, state, () => {
+    const steps = state.base?.run.steps ?? []
+    const ids = new Set(steps.map((st) => st.id))
+    const deps = new Map(
+      steps.map((st) => [
+        st.id,
+        (st.depends_on ?? []).filter((d) => ids.has(d)),
+      ]),
+    )
+    const column = new Map<string, number>()
+    const place = (id: string, seen: Set<string>): number => {
+      const known = column.get(id)
+      if (known !== undefined) return known
+      if (seen.has(id)) return 0 // a cycle: the engine could never run it; draw it anyway
+      seen.add(id)
+      const c =
+        Math.max(-1, ...(deps.get(id) ?? []).map((d) => place(d, seen))) + 1
+      column.set(id, c)
+      return c
+    }
+    const latest = latestAttempts(derive(state).attempts)
+    const rows = new Map<number, number>()
+    const nodes = steps.map((st): WorkflowNode => {
+      const c = place(st.id, new Set())
+      const row = rows.get(c) ?? 0
+      rows.set(c, row + 1)
+      const a = latest.get(st.id)
+      return {
+        stepId: st.id,
+        deviceId: st.device_id,
+        column: c,
+        row,
+        status: a?.status ?? 'pending',
+        attempt: a?.attempt ?? 0,
+      }
+    })
+    const edges = steps.flatMap((st) =>
+      (deps.get(st.id) ?? []).map((d) => ({ from: d, to: st.id })),
+    )
+    return { nodes, edges }
+  })
+}
+
+/** Steps that depend on `stepId`, directly or not, that have not finished. */
+function heldUpBy(state: RunState, stepId: string): string[] {
+  const { nodes, edges } = selectWorkflow(state)
+  const below = new Set<string>()
+  const walk = (id: string) => {
+    for (const e of edges)
+      if (e.from === id && !below.has(e.to)) {
+        below.add(e.to)
+        walk(e.to)
+      }
+  }
+  walk(stepId)
+  return nodes
+    .filter((n) => below.has(n.stepId) && n.status !== 'done')
+    .map((n) => n.stepId)
+}
+
+function latestAttempts(attempts: Attempt[]): Map<string, Attempt> {
+  const latest = new Map<string, Attempt>()
+  for (const a of attempts) {
+    const seen = latest.get(a.stepId)
+    if (!seen || a.attempt > seen.attempt) latest.set(a.stepId, a)
+  }
+  return latest
 }
 
 /**
@@ -288,18 +388,15 @@ export interface FailureView {
 export function selectFailures(state: RunState): FailureView[] {
   return cached(failureCache, state, () => {
     const attempts = derive(state).attempts
-    const latest = new Map<string, Attempt>()
-    for (const a of attempts) {
-      const seen = latest.get(a.stepId)
-      if (!seen || a.attempt > seen.attempt) latest.set(a.stepId, a)
-    }
+    const latest = latestAttempts(attempts)
     const out: FailureView[] = []
     for (const a of attempts) {
       if (a.status !== 'failed' || !a.error) continue
       const last = latest.get(a.stepId)!
       const superseded = last.attempt > a.attempt
       const requested = state.retryRequested.get(a.stepId)
-      const waiting = !superseded && requested !== undefined && requested > a.attempt
+      const waiting =
+        !superseded && requested !== undefined && requested > a.attempt
       out.push({
         stepId: a.stepId,
         attempt: a.attempt,
@@ -319,6 +416,7 @@ export function selectFailures(state: RunState): FailureView[] {
               ? 'retry'
               : 'none',
         ...(waiting ? { nextAttempt: requested } : {}),
+        holdingUp: superseded ? [] : heldUpBy(state, a.stepId),
       })
     }
     return out.sort(
@@ -637,6 +735,7 @@ function byTime(a: Attempt, b: Attempt): number {
 const deriveCache = new WeakMap<RunState, Derived>()
 const trackCache = new WeakMap<RunState, Track[]>()
 const failureCache = new WeakMap<RunState, FailureView[]>()
+const workflowCache = new WeakMap<RunState, Workflow>()
 const connectionCache = new WeakMap<RunState, Connection>()
 
 function cached<T>(

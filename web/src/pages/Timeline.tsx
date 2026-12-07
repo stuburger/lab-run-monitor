@@ -8,6 +8,7 @@
 // bar keeps growing, but the part after `knownUntil` is washed out. The
 // instrument may have finished in that time; the screen cannot know.
 import { ticks, timeScale } from '../lib/scale'
+import { lightsAttempt } from '../lib/highlight'
 import type { Track } from '../lib/runState'
 import { DEVICES } from '../lib/types'
 
@@ -32,7 +33,7 @@ export function Timeline({
   knownUntil?: number | null
   /** Epoch ms where the axis stops; null to follow `now` (decisions.md O18). */
   axisEnd?: number | null
-  /** `step#attempt` to highlight, from the debug event log (O17). */
+  /** `step#attempt`, or a step id for all its attempts (O17, O19). */
   highlight?: string | null
   /** Called with the hovered bar's `step#attempt`, or null on leave. */
   onHover?: (key: string | null) => void
@@ -104,7 +105,7 @@ export function Timeline({
                       data-start={String(start)}
                       data-end={a.endedAt === null ? '' : String(a.endedAt)}
                       data-highlighted={
-                        highlight === `${a.stepId}#${a.attempt}`
+                        lightsAttempt(highlight, a.stepId, a.attempt)
                           ? 'true'
                           : 'false'
                       }
@@ -116,7 +117,7 @@ export function Timeline({
                         onSelect && (() => onSelect(`${a.stepId}#${a.attempt}`))
                       }
                       title={`${a.stepId} (attempt ${a.attempt}) — ${a.status}`}
-                      className={`absolute top-2 h-7 rounded text-[10px] leading-7 px-1 overflow-hidden whitespace-nowrap ${barTone(a.status)}${highlight === `${a.stepId}#${a.attempt}` ? ' ring-2 ring-amber-500 z-10' : ''}`}
+                      className={`absolute top-2 h-7 rounded text-[10px] leading-7 px-1 overflow-hidden whitespace-nowrap ${barTone(a.status)}${lightsAttempt(highlight, a.stepId, a.attempt) ? ' ring-2 ring-amber-500 z-10' : ''}`}
                       style={{ left, width }}
                     >
                       {a.stepId}
@@ -160,6 +161,10 @@ function TimelineKey() {
       data-testid="timeline-key"
       className="mt-2 flex flex-wrap items-center gap-x-4 gap-y-1 text-xs text-slate-600"
     >
+      <span className="flex items-center gap-1.5">
+        <span className="inline-block h-3 w-6 rounded-sm border border-dashed border-slate-400 bg-white" />
+        pending (workflow only)
+      </span>
       {KEY.map(({ status, label }) => (
         <span key={status} className="flex items-center gap-1.5">
           <span
@@ -180,7 +185,7 @@ function TimelineKey() {
   )
 }
 
-function barTone(status: string): string {
+export function barTone(status: string): string {
   switch (status) {
     case 'running':
       return 'bg-sky-300 text-sky-950 [background-image:repeating-linear-gradient(45deg,transparent,transparent_5px,rgba(255,255,255,.45)_5px,rgba(255,255,255,.45)_10px)]'

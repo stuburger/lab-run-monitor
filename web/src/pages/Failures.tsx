@@ -35,7 +35,11 @@ export function Failures({
   const open = failures.filter((f) => !f.superseded)
   const history = failures.filter((f) => f.superseded)
   return (
-    <section data-testid="failures-panel" aria-label="Failures" className="space-y-2">
+    <section
+      data-testid="failures-panel"
+      aria-label="Failures"
+      className="space-y-2"
+    >
       {open.map((f) => (
         <FailureCard
           key={failureKey(f)}
@@ -55,11 +59,13 @@ export function Failures({
               data-step={f.stepId}
               data-attempt={f.attempt}
               data-selected={selected === failureKey(f) ? 'true' : 'false'}
-              className={selected === failureKey(f) ? 'rounded bg-amber-50 px-1' : 'px-1'}
+              className={
+                selected === failureKey(f) ? 'rounded bg-amber-50 px-1' : 'px-1'
+              }
             >
-              <span className="font-mono">{f.stepId}</span> attempt {f.attempt} failed:{' '}
-              <span className="font-mono">{f.code}</span> · retried, attempt {f.latest.attempt}{' '}
-              {STATUS_WORD[f.latest.status]}
+              <span className="font-mono">{f.stepId}</span> attempt {f.attempt}{' '}
+              failed: <span className="font-mono">{f.code}</span> · retried,
+              attempt {f.latest.attempt} {STATUS_WORD[f.latest.status]}
             </li>
           ))}
         </ul>
@@ -94,7 +100,9 @@ function FailureCard({
   useEffect(() => {
     if (selected)
       document
-        .querySelector(`[data-testid="failure-card"][data-key="${CSS.escape(k)}"]`)
+        .querySelector(
+          `[data-testid="failure-card"][data-key="${CSS.escape(k)}"]`,
+        )
         ?.scrollIntoView({ block: 'nearest', behavior: 'smooth' })
   }, [selected, k])
 
@@ -107,7 +115,8 @@ function FailureCard({
       step: f.stepId,
       attempt: f.attempt,
       instrument: f.deviceId,
-      failed_at: f.failedAt === null ? null : new Date(f.failedAt).toISOString(),
+      failed_at:
+        f.failedAt === null ? null : new Date(f.failedAt).toISOString(),
       code: f.code,
       detail: f.detail,
       context: f.context,
@@ -138,10 +147,14 @@ function FailureCard({
         <span className="text-slate-600">{f.deviceId}</span>
         {f.failedAt !== null && (
           <span className="text-slate-500">
-            at {new Date(f.failedAt).toLocaleTimeString()} ({ago(now - f.failedAt)})
+            at {new Date(f.failedAt).toLocaleTimeString()} (
+            {ago(now - f.failedAt)})
           </span>
         )}
-        <code data-testid="failure-code" className="ml-auto rounded bg-rose-50 px-1.5 text-xs text-rose-900">
+        <code
+          data-testid="failure-code"
+          className="ml-auto rounded bg-rose-50 px-1.5 text-xs text-rose-900"
+        >
           {f.code}
         </code>
       </header>
@@ -150,16 +163,33 @@ function FailureCard({
         {f.detail}
       </p>
 
+      {f.holdingUp.length > 0 && (
+        <p data-testid="holding-up" className="mt-1 text-slate-700">
+          Holding up:{' '}
+          {f.holdingUp.map((id, i) => (
+            <span key={id}>
+              {i > 0 && ', '}
+              <span className="font-mono">{id}</span>
+            </span>
+          ))}
+        </p>
+      )}
+
       {Object.keys(f.context).length > 0 && (
         <table className="mt-2 text-xs">
           <tbody>
             {Object.entries(f.context).map(([key, value]) => (
               <tr key={key} data-testid="context-row" data-key={key}>
-                <th scope="row" className="pr-4 text-left font-mono font-normal text-slate-500">
+                <th
+                  scope="row"
+                  className="pr-4 text-left font-mono font-normal text-slate-500"
+                >
                   {key}
                 </th>
                 <td className="font-mono text-slate-800">
-                  {typeof value === 'object' && value !== null ? JSON.stringify(value) : String(value)}
+                  {typeof value === 'object' && value !== null
+                    ? JSON.stringify(value)
+                    : String(value)}
                 </td>
               </tr>
             ))}
@@ -178,18 +208,27 @@ function FailureCard({
             >
               {sending ? 'Requesting…' : `Retry ${f.stepId}`}
             </button>
-            <span data-testid="retry-status" role="status" className="text-slate-600">
-              {waiting && !slow && `Retry requested: waiting for attempt ${f.nextAttempt} to start.`}
+            <span
+              data-testid="retry-status"
+              role="status"
+              className="text-slate-600"
+            >
+              {waiting &&
+                !slow &&
+                `Retry requested: waiting for attempt ${f.nextAttempt} to start.`}
               {slow &&
                 `The server accepted the retry; this screen has not seen attempt ${f.nextAttempt} start.`}
               {!waiting && ui?.phase === 'refused' && ui.message}
-              {!waiting && ui?.phase === 'unsent' && 'Retry not sent: the simulator could not be reached. Try again.'}
+              {!waiting &&
+                ui?.phase === 'unsent' &&
+                'Retry not sent: the simulator could not be reached. Try again.'}
             </span>
           </>
         ) : (
           <>
             <span className="text-slate-700">
-              Retrying will fail the same way. This needs someone at {f.deviceId}.
+              Retrying will fail the same way. This needs someone at{' '}
+              {f.deviceId}.
             </span>
             <button
               data-testid="copy-report"

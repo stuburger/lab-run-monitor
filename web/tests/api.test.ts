@@ -25,8 +25,9 @@ describe('fetchSnapshot', () => {
 // Choosing a run's failure (decisions.md P7).
 describe('createRun', () => {
   const created = () =>
-    vi.fn(async (_url: string, _init?: RequestInit) =>
-      new Response(JSON.stringify({ id: 'r-1' }), { status: 201 }),
+    vi.fn(
+      async (_url: string, _init?: RequestInit) =>
+        new Response(JSON.stringify({ id: 'r-1' }), { status: 201 }),
     )
 
   test('with no scenario, sends no body: the simulator uses FAIL_STEP', async () => {
@@ -61,12 +62,30 @@ describe('retryStep', () => {
     vi.fn(async () => new Response(JSON.stringify(body), { status }))
 
   test('202 is accepted, with the attempt the stream will dispatch', async () => {
-    vi.stubGlobal('fetch', answer(202, { run_id: 'r-1', step_id: 'warm_reagent_plate', next_attempt: 2, status: 'pending' }))
-    expect(await retryStep('r-1', 'warm_reagent_plate', 1)).toEqual({ ok: true, nextAttempt: 2 })
+    vi.stubGlobal(
+      'fetch',
+      answer(202, {
+        run_id: 'r-1',
+        step_id: 'warm_reagent_plate',
+        next_attempt: 2,
+        status: 'pending',
+      }),
+    )
+    expect(await retryStep('r-1', 'warm_reagent_plate', 1)).toEqual({
+      ok: true,
+      nextAttempt: 2,
+    })
   })
 
-  test('a refusal carries the endpoint\'s code and message', async () => {
-    vi.stubGlobal('fetch', answer(409, { error: 'stale_attempt', message: 'Attempt 2 already exists.', step: {} }))
+  test("a refusal carries the endpoint's code and message", async () => {
+    vi.stubGlobal(
+      'fetch',
+      answer(409, {
+        error: 'stale_attempt',
+        message: 'Attempt 2 already exists.',
+        step: {},
+      }),
+    )
     expect(await retryStep('r-1', 'warm_reagent_plate', 1)).toEqual({
       ok: false,
       error: 'stale_attempt',
@@ -76,11 +95,19 @@ describe('retryStep', () => {
 
   test('a body that is neither is reported as a refusal, not cast', async () => {
     vi.stubGlobal('fetch', answer(500, 'oops'))
-    expect(await retryStep('r-1', 'warm_reagent_plate', 1)).toMatchObject({ ok: false, error: 'unexpected_response' })
+    expect(await retryStep('r-1', 'warm_reagent_plate', 1)).toMatchObject({
+      ok: false,
+      error: 'unexpected_response',
+    })
   })
 
   test('a request that never reaches the server throws', async () => {
-    vi.stubGlobal('fetch', vi.fn(async () => { throw new TypeError('Failed to fetch') }))
+    vi.stubGlobal(
+      'fetch',
+      vi.fn(async () => {
+        throw new TypeError('Failed to fetch')
+      }),
+    )
     await expect(retryStep('r-1', 'warm_reagent_plate', 1)).rejects.toThrow()
   })
 })

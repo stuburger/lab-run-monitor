@@ -93,11 +93,9 @@ describe('the workflow', () => {
   })
 
   test('a dependency on a step the run does not have draws no edge, and no crash', () => {
-    const odd = STEPS.map(([id, d, deps]) =>
-      id === 'read_plate'
-        ? ([id, d, ['combine', 'ghost']] as (typeof STEPS)[number])
-        : [id, d, deps],
-    ) as typeof STEPS
+    const odd: typeof STEPS = STEPS.map(([id, d, deps]) =>
+      id === 'read_plate' ? [id, d, ['combine', 'ghost']] : [id, d, deps],
+    )
     const wf = selectWorkflow(applySnapshot(createRunState(), snapshot(odd)))
     expect(wf.edges.some((e) => e.from === 'ghost')).toBe(false)
     expect(wf.nodes).toHaveLength(7)

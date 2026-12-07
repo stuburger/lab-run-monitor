@@ -13,9 +13,19 @@ import type { Snapshot } from './types'
 
 const BASE = import.meta.env.VITE_SIM_URL ?? 'http://localhost:5002'
 
+/** A non-OK response. `status` lets a caller tell "no such run" from a blip. */
+export class HttpError extends Error {
+  constructor(
+    readonly url: string,
+    readonly status: number,
+  ) {
+    super(`${url}: HTTP ${status}`)
+  }
+}
+
 /** Throw on a non-OK status; otherwise parse the body with `schema`. */
 async function read<T>(r: Response, schema: z.ZodType<T>): Promise<T> {
-  if (!r.ok) throw new Error(`${r.url}: HTTP ${r.status}`)
+  if (!r.ok) throw new HttpError(r.url, r.status)
   return schema.parse(await r.json())
 }
 
@@ -78,7 +88,11 @@ export async function retryStep(
     return { ok: true, nextAttempt: accepted.data.next_attempt }
   const refused = RetryRefusedSchema.safeParse(body)
   if (refused.success)
-    return { ok: false, error: refused.data.error, message: refused.data.message }
+    return {
+      ok: false,
+      error: refused.data.error,
+      message: refused.data.message,
+    }
   return {
     ok: false,
     error: 'unexpected_response',
