@@ -146,6 +146,10 @@ not a by-product.
   seq, or `Watermark()+1` if the backlog is empty.
 - Tests: `ws_test.go` — gap frame first then the backlog, no gap frame on a
   clean resume. Passing. The vitest gap tests wait on `runState.ts`.
+  End to end: `scripts/check-gap.sh` runs `e2e/gap.spec.ts` with
+  `SOCKET_KILL_MS=2500 SOCKET_REJECT_MS=6000 REPLAY_BUFFER_SIZE=2` (gap line in
+  the debug view, banner `gap`). Passing; fails at the gap line without the
+  settings.
 
 ### O4. Is a first connection with `resume_from=0` a gap when seq 1 has already been evicted, and should the browser connect before or after the snapshot is applied?
 **Accepted 2026-12-06.**
@@ -256,6 +260,8 @@ Missing outranks a closed socket (the reconnect closes it on purpose).
   whose end was not stays drawn as running (the snapshot holds only the
   attempt that replaced it). O11 territory.
 - Tests: `runState.connection.test.ts` ("snapshot refetch after a gap").
+  End to end: `e2e/gap.spec.ts` (via `scripts/check-gap.sh`): after a real
+  gap the run completes with all 7 bars `done`. Passing.
 
 ---
 

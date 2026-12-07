@@ -2,7 +2,7 @@
 
 ## Time
 
-[Total: fill in. About 7 hours before Problem 2.]
+[Total: About 7 hours]
 - About 2 hours reading the code without AI, including learning how Go
   handles concurrency (goroutines, channels, `sync.Mutex`).
 - About 4 hours across three AI sessions (2, 6 and 7 December), with some
@@ -34,6 +34,10 @@
   hover a bar and its event lines light up. In the app, open the debug view
   with `?debug` (or the header toggle); it also has the scenario picker that
   starts a run with a chosen failure (P7).
+- Checks, besides `go test` and `pnpm test`: `scripts/acceptance.sh` (a clean
+  run), `scripts/check-disconnect.sh` (a dropped socket) and
+  `scripts/check-gap.sh` (a resume the buffer cannot serve). Each restarts the
+  simulator with the settings it needs and puts it back.
 - I wrote tests before the implementation for each decision, then ran
   `/code-review` over the work and fixed all eight of its findings (F8).
 
