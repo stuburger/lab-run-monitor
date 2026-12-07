@@ -7,9 +7,9 @@ import type { Workflow as WorkflowShape, WorkflowNode } from '../lib/runState'
 import { lightsStep } from '../lib/highlight'
 import { barTone } from './Timeline'
 
-const W = 172
+const W = 190
 const H = 46
-const COL_GAP = 40
+const COL_GAP = 28
 const ROW_GAP = 10
 
 const STATUS_WORD: Record<WorkflowNode['status'], string> = {
