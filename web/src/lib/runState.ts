@@ -214,6 +214,20 @@ export function selectTracks(state: RunState): Track[] {
   })
 }
 
+/**
+ * Where the timeline's axis ends (decisions.md O18): null while any attempt
+ * is open (no end yet), meaning "follow now"; otherwise the latest end the
+ * screen knows. A blocked or completed run then stops moving, so its bars do
+ * not shrink while nothing happens. Based on attempts, not run status: the
+ * status can be lost in a gap, the attempts are what is drawn.
+ */
+export function selectAxisEnd(state: RunState): number | null {
+  const attempts = derive(state).attempts
+  if (attempts.length === 0 || attempts.some((a) => a.endedAt === null))
+    return null
+  return Math.max(...attempts.map((a) => a.endedAt!))
+}
+
 export function selectRunStatus(state: RunState): string {
   return derive(state).runStatus
 }

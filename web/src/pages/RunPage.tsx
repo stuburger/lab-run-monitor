@@ -15,6 +15,7 @@ import {
   applyTransport,
   createRunState,
   isGapFrame,
+  selectAxisEnd,
   selectBeingUpdated,
   selectConnection,
   selectResyncDue,
@@ -199,6 +200,7 @@ export function RunPage() {
         now={now}
         t0={t0}
         knownUntil={knownUntil}
+        axisEnd={selectAxisEnd(state)}
         highlight={debug ? highlight : null}
         onHover={debug ? setHighlight : undefined}
       />

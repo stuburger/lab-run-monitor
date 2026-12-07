@@ -20,6 +20,7 @@ export function Timeline({
   now,
   t0,
   knownUntil = null,
+  axisEnd = null,
   highlight = null,
   onHover,
 }: {
@@ -28,13 +29,17 @@ export function Timeline({
   t0: number | null
   /** Epoch ms the screen stopped being updated; null while it is. */
   knownUntil?: number | null
+  /** Epoch ms where the axis stops; null to follow `now` (decisions.md O18). */
+  axisEnd?: number | null
   /** `step#attempt` to highlight, from the debug event log (O17). */
   highlight?: string | null
   /** Called with the hovered bar's `step#attempt`, or null on leave. */
   onHover?: (key: string | null) => void
 }) {
   const origin = t0 ?? now
-  const x = timeScale(origin, now, WIDTH)
+  // O18: nothing open, nothing moving: the axis stops at the last end.
+  const right = axisEnd ?? now
+  const x = timeScale(origin, right, WIDTH)
   const byDevice = new Map(tracks.map((t) => [t.deviceId, t]))
 
   return (
@@ -43,7 +48,7 @@ export function Timeline({
         <div className="flex border-b border-slate-300">
           <div className="shrink-0" style={{ width: LABEL_W }} />
           <div className="relative h-5" style={{ width: WIDTH }}>
-            {ticks(origin, now).map((t) => (
+            {ticks(origin, right).map((t) => (
               <span
                 key={t}
                 className="absolute top-0 -translate-x-1/2 text-[10px] text-slate-400 tabular-nums"

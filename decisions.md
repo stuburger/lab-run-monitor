@@ -366,6 +366,21 @@ Implemented in `selectConnection`, most serious first:
   `retry`, `retry-requested` or `none`.
 - Not built: retry-all, acknowledging or dismissing a failure, notifications.
 
+### O18. Once a run is blocked or completed, should the timeline's axis keep following `now`?
+**Accepted and implemented 2026-12-07.** No. The axis follows `now` only
+while some attempt is open (no end yet); otherwise it stops at the latest end
+the screen knows.
+- Why: `Timeline` scaled first start to `now` regardless, so with nothing
+  running every finished bar shrank forever. Not O11: O11 is about running
+  bars.
+- Based on attempts, not run status: the status can be lost in a gap, the
+  attempts are what is drawn. A bar still open while stale or after a gap
+  keeps the axis moving, washed out as O11 says. A retry starts it again.
+- `selectAxisEnd(state)`; `Timeline` takes an optional `axisEnd` prop.
+- Lost: how long a run has been blocked. The failure card shows when the
+  step failed instead (O16).
+- Tests: `runState.axis.test.ts` (8). Passing.
+
 ### O17. How do we see what reached the browser during a live run?
 **Accepted 2026-12-07.** A debug view, off by default: a header toggle
 (remembered in `localStorage`) or `?debug`.
