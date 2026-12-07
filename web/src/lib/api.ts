@@ -7,9 +7,11 @@ import {
   RetryAcceptedSchema,
   RetryRefusedSchema,
   RunListSchema,
+  WorkflowDefinitionSchema,
   SnapshotSchema,
 } from './schema'
 import type { Snapshot } from './types'
+import type { StepDefinition } from './runState'
 
 const BASE = import.meta.env.VITE_SIM_URL ?? 'http://localhost:5002'
 
@@ -51,9 +53,23 @@ export async function startRun(id: string): Promise<void> {
   await fetch(`${BASE}/runs/${id}/start`, { method: 'POST' })
 }
 
+/** Every run the simulator holds, newest first (decisions.md O22). */
 export async function listRuns(): Promise<{ id: string; status: string }[]> {
   const r = await fetch(`${BASE}/runs`)
-  return (await read(r, RunListSchema)).runs
+  const runNumber = (id: string) => Number(/(\d+)$/.exec(id)?.[1] ?? 0)
+  return (await read(r, RunListSchema)).runs.sort(
+    (a, b) => runNumber(b.id) - runNumber(a.id),
+  )
+}
+
+/** The workflow a new run will follow, for the screen before any run (O21). */
+export async function fetchWorkflow(): Promise<StepDefinition[]> {
+  const r = await fetch(`${BASE}/workflows`)
+  return (await read(r, WorkflowDefinitionSchema)).steps.map((st) => ({
+    id: st.ID,
+    deviceId: st.DeviceID,
+    dependsOn: st.DependsOn ?? [],
+  }))
 }
 
 export async function fetchSnapshot(id: string): Promise<Snapshot> {

@@ -76,6 +76,20 @@ export const SnapshotSchema: z.ZodType<Snapshot> = z.object({
 /** POST /runs. */
 export const CreatedRunSchema = z.object({ id: z.string() })
 
+/**
+ * GET /workflows. Provided endpoint: it serialises the Go struct as is, so the
+ * field names are Go's. `Duration` (nanoseconds) is not used.
+ */
+export const WorkflowDefinitionSchema = z.object({
+  steps: z.array(
+    z.object({
+      ID: z.string(),
+      DeviceID: z.string(),
+      DependsOn: z.array(z.string()).nullable(),
+    }),
+  ),
+})
+
 /** GET /runs. */
 export const RunListSchema = z.object({
   runs: z.array(z.object({ id: z.string(), status: z.string() })),

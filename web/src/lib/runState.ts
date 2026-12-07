@@ -311,46 +311,71 @@ export interface Workflow {
  */
 export function selectWorkflow(state: RunState): Workflow {
   return cached(workflowCache, state, () => {
-    const steps = state.base?.run.steps ?? []
-    const ids = new Set(steps.map((st) => st.id))
-    const deps = new Map(
-      steps.map((st) => [
-        st.id,
-        (st.depends_on ?? []).filter((d) => ids.has(d)),
-      ]),
-    )
-    const column = new Map<string, number>()
-    const place = (id: string, seen: Set<string>): number => {
-      const known = column.get(id)
-      if (known !== undefined) return known
-      if (seen.has(id)) return 0 // a cycle: the engine could never run it; draw it anyway
-      seen.add(id)
-      const c =
-        Math.max(-1, ...(deps.get(id) ?? []).map((d) => place(d, seen))) + 1
-      column.set(id, c)
-      return c
-    }
     const latest = latestAttempts(derive(state).attempts)
-    const rows = new Map<number, number>()
-    const nodes = steps.map((st): WorkflowNode => {
-      const c = place(st.id, new Set())
-      const row = rows.get(c) ?? 0
-      rows.set(c, row + 1)
-      const a = latest.get(st.id)
-      return {
-        stepId: st.id,
+    return layout(
+      (state.base?.run.steps ?? []).map((st) => ({
+        id: st.id,
         deviceId: st.device_id,
-        column: c,
-        row,
-        status: a?.status ?? 'pending',
-        attempt: a?.attempt ?? 0,
-      }
-    })
-    const edges = steps.flatMap((st) =>
-      (deps.get(st.id) ?? []).map((d) => ({ from: d, to: st.id })),
+        dependsOn: st.depends_on ?? [],
+      })),
+      (id) => latest.get(id),
     )
-    return { nodes, edges }
   })
+}
+
+/** A step as a workflow definition states it. */
+export interface StepDefinition {
+  id: string
+  deviceId: string
+  dependsOn: string[]
+}
+
+/**
+ * The workflow before there is a run: the definition alone, every step
+ * pending (decisions.md O21).
+ */
+export function workflowFromDefinition(steps: StepDefinition[]): Workflow {
+  return layout(steps, () => undefined)
+}
+
+function layout(
+  steps: StepDefinition[],
+  latestOf: (stepId: string) => Attempt | undefined,
+): Workflow {
+  const ids = new Set(steps.map((st) => st.id))
+  const deps = new Map(
+    steps.map((st) => [st.id, st.dependsOn.filter((d) => ids.has(d))]),
+  )
+  const column = new Map<string, number>()
+  const place = (id: string, seen: Set<string>): number => {
+    const known = column.get(id)
+    if (known !== undefined) return known
+    if (seen.has(id)) return 0 // a cycle: the engine could never run it; draw it anyway
+    seen.add(id)
+    const c =
+      Math.max(-1, ...(deps.get(id) ?? []).map((d) => place(d, seen))) + 1
+    column.set(id, c)
+    return c
+  }
+  const rows = new Map<number, number>()
+  const nodes = steps.map((st): WorkflowNode => {
+    const c = place(st.id, new Set())
+    const row = rows.get(c) ?? 0
+    rows.set(c, row + 1)
+    const a = latestOf(st.id)
+    return {
+      stepId: st.id,
+      deviceId: st.deviceId,
+      column: c,
+      row,
+      status: a?.status ?? 'pending',
+      attempt: a?.attempt ?? 0,
+    }
+  })
+  const edges = steps.flatMap((st) =>
+    (deps.get(st.id) ?? []).map((d) => ({ from: d, to: st.id })),
+  )
+  return { nodes, edges }
 }
 
 /** Steps that depend on `stepId`, directly or not, that have not finished. */

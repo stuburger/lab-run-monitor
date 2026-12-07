@@ -9,9 +9,12 @@ import {
   HttpError,
   createRun,
   fetchSnapshot,
+  fetchWorkflow,
+  listRuns,
   retryStep,
   startRun,
 } from '../lib/api'
+import { RunsRail } from '../pages/RunsRail'
 import { Workflow } from '../pages/Workflow'
 import { Failures, failureKey } from '../pages/Failures'
 import type { RetryUi } from '../pages/Failures'
@@ -34,8 +37,9 @@ import {
   selectRunStatus,
   selectTracks,
   selectWorkflow,
+  workflowFromDefinition,
 } from '../lib/runState'
-import type { FailureView, RunState } from '../lib/runState'
+import type { FailureView, RunState, StepDefinition } from '../lib/runState'
 
 export function RunPage() {
   const [state, setState] = useState<RunState>(createRunState)
@@ -89,6 +93,27 @@ export function RunPage() {
   useEffect(() => {
     setKnownUntil((t) => (beingUpdated ? null : (t ?? Date.now())))
   }, [beingUpdated])
+
+  // The workflow a new run will follow, drawn before there is a run (O21).
+  const [definition, setDefinition] = useState<StepDefinition[]>([])
+  useEffect(() => {
+    void fetchWorkflow()
+      .then(setDefinition)
+      .catch(() => {}) // no definition: the workflow appears with the first snapshot
+  }, [])
+
+  // Every run the simulator holds, for the rail (O22). Polled: runs started
+  // elsewhere appear, and the others' statuses move on.
+  const [runs, setRuns] = useState<{ id: string; status: string }[]>([])
+  useEffect(() => {
+    const load = () =>
+      void listRuns()
+        .then(setRuns)
+        .catch(() => {}) // keep the last list; the next poll tries again
+    load()
+    const t = setInterval(load, 2000)
+    return () => clearInterval(t)
+  }, [runId])
 
   // The clock a running bar is drawn against.
   useEffect(() => {
@@ -176,9 +201,7 @@ export function RunPage() {
       ? SCENARIOS.find((s) => s.id === scenario)?.failStep
       : undefined
     const id = await createRun(failStep)
-    setMissingRun(null)
-    setRunInUrl(id)
-    setRunId(id)
+    openRun(id)
     await startRun(id)
   }, [debug, scenario])
 
@@ -202,6 +225,19 @@ export function RunPage() {
     }
   }
 
+  // Open a run from the rail or a new start: the same path as a link (O20).
+  function openRun(id: string) {
+    setMissingRun(null)
+    setRunInUrl(id)
+    setRunId(id)
+  }
+
+  const runWorkflow = selectWorkflow(state)
+  const workflow =
+    runWorkflow.nodes.length > 0
+      ? runWorkflow
+      : workflowFromDefinition(definition)
+
   const tracks = selectTracks(state)
   const t0 = tracks
     .flatMap((t) => t.attempts.map((a) => a.startedAt))
@@ -212,84 +248,92 @@ export function RunPage() {
     )
 
   return (
-    <div className="mx-auto max-w-6xl p-6 space-y-4 font-sans">
-      <header className="flex items-center gap-3">
-        <h1 className="text-lg font-semibold">Lab run monitor</h1>
-        <span data-testid="run-status" className="text-sm text-slate-600">
-          {runId
-            ? `${runId} — ${selectRunStatus(state)}`
-            : missingRun
-              ? `no run ${missingRun} on this simulator`
-              : 'no run'}
-        </span>
-        <button
-          data-testid="debug-toggle"
-          aria-pressed={debug}
-          onClick={toggleDebug}
-          className={`ml-auto rounded border px-2 py-1 text-xs ${debug ? 'border-amber-500 bg-amber-50 text-amber-900' : 'border-slate-300 text-slate-600'}`}
-        >
-          Debug
-        </button>
-        {debug && (
-          <select
-            data-testid="scenario"
-            aria-label="Run to start"
-            value={scenario}
-            onChange={(e) => setScenario(e.target.value)}
-            className="rounded border border-slate-300 px-2 py-1 text-sm"
+    <div className="mx-auto flex max-w-[1360px] gap-6 p-6 font-sans">
+      <RunsRail
+        runs={runs}
+        current={runId}
+        currentStatus={selectRunStatus(state)}
+        onOpen={openRun}
+      />
+      <main className="min-w-0 flex-1 space-y-4">
+        <header className="flex items-center gap-3">
+          <h1 className="text-lg font-semibold">Lab run monitor</h1>
+          <span data-testid="run-status" className="text-sm text-slate-600">
+            {runId
+              ? `${runId} — ${selectRunStatus(state)}`
+              : missingRun
+                ? `no run ${missingRun} on this simulator`
+                : 'no run'}
+          </span>
+          <button
+            data-testid="debug-toggle"
+            aria-pressed={debug}
+            onClick={toggleDebug}
+            className={`ml-auto rounded border px-2 py-1 text-xs ${debug ? 'border-amber-500 bg-amber-50 text-amber-900' : 'border-slate-300 text-slate-600'}`}
           >
-            {SCENARIOS.map((s) => (
-              <option key={s.id} value={s.id}>
-                {s.label}
-              </option>
-            ))}
-          </select>
-        )}
-        <button
-          data-testid="start-run"
-          onClick={onStart}
-          className="rounded bg-slate-900 px-3 py-1.5 text-sm text-white"
-        >
-          Start a run
-        </button>
-      </header>
+            Debug
+          </button>
+          {debug && (
+            <select
+              data-testid="scenario"
+              aria-label="Run to start"
+              value={scenario}
+              onChange={(e) => setScenario(e.target.value)}
+              className="rounded border border-slate-300 px-2 py-1 text-sm"
+            >
+              {SCENARIOS.map((s) => (
+                <option key={s.id} value={s.id}>
+                  {s.label}
+                </option>
+              ))}
+            </select>
+          )}
+          <button
+            data-testid="start-run"
+            onClick={onStart}
+            className="rounded bg-slate-900 px-3 py-1.5 text-sm text-white"
+          >
+            Start a run
+          </button>
+        </header>
 
-      {/* No run, nothing to be connected to (decisions.md O14). */}
-      {runId && <Banner connection={selectConnection(state)} />}
+        {/* No run, nothing to be connected to (decisions.md O14). */}
+        {runId && <Banner connection={selectConnection(state)} />}
 
-      <Failures
-        failures={selectFailures(state)}
-        now={now}
-        selected={selected}
-        retryUi={retryUi}
-        onRetry={(f) => void onRetry(f)}
-      />
+        <Failures
+          failures={selectFailures(state)}
+          now={now}
+          selected={selected}
+          retryUi={retryUi}
+          onRetry={(f) => void onRetry(f)}
+        />
 
-      <Workflow
-        workflow={selectWorkflow(state)}
-        highlight={highlight}
-        onHover={setHighlight}
-      />
-
-      <Timeline
-        tracks={tracks}
-        now={now}
-        t0={t0}
-        knownUntil={knownUntil}
-        axisEnd={selectAxisEnd(state)}
-        highlight={highlight}
-        onHover={setHighlight}
-        onSelect={setSelected}
-      />
-
-      {debug && (
-        <EventLog
-          state={state}
-          t0={t0}
+        <Workflow
+          workflow={workflow}
           highlight={highlight}
           onHover={setHighlight}
         />
-      )}
+
+        <Timeline
+          tracks={tracks}
+          now={now}
+          t0={t0}
+          knownUntil={knownUntil}
+          axisEnd={selectAxisEnd(state)}
+          highlight={highlight}
+          onHover={setHighlight}
+          onSelect={setSelected}
+        />
+
+        {debug && (
+          <EventLog
+            state={state}
+            t0={t0}
+            highlight={highlight}
+            onHover={setHighlight}
+          />
+        )}
+      </main>
     </div>
   )
 }
