@@ -48,6 +48,12 @@ export function RunPage() {
   const [runId, setRunId] = useState<string | null>(() =>
     new URLSearchParams(location.search).get('run'),
   )
+  // Opened after it started (a link, a reload, the rail), not started here:
+  // the snapshot gives each step's latest attempt, and what came before it
+  // is not replayed, so the screen says so (O22).
+  const [joined, setJoined] = useState(() =>
+    new URLSearchParams(location.search).has('run'),
+  )
   // A run in the URL that this simulator does not have (404).
   const [missingRun, setMissingRun] = useState<string | null>(null)
   const [now, setNow] = useState(() => Date.now())
@@ -224,7 +230,7 @@ export function RunPage() {
       return
     }
     setStartError(null)
-    openRun(id)
+    openRun(id, true)
     await startRun(id)
   }, [debug, scenario])
 
@@ -253,7 +259,8 @@ export function RunPage() {
   }
 
   // Open a run from the rail or a new start: the same path as a link (O20).
-  function openRun(id: string) {
+  function openRun(id: string, startedHere = false) {
+    setJoined(!startedHere)
     setMissingRun(null)
     setRunInUrl(id)
     setRunId(id)
@@ -280,7 +287,7 @@ export function RunPage() {
         runs={runs}
         current={runId}
         currentStatus={selectRunStatus(state)}
-        onOpen={openRun}
+        onOpen={(id) => openRun(id)}
       />
       <main className="min-w-0 flex-1 space-y-4">
         <header className="flex items-center gap-3">
@@ -323,6 +330,13 @@ export function RunPage() {
             Start a run
           </button>
         </header>
+
+        {runId && joined && (
+          <p data-testid="joined-note" className="text-xs text-slate-500">
+            Opened after it started: this shows the latest attempt of each step.
+            A failure that was retried before you opened it is not listed.
+          </p>
+        )}
 
         {startError && (
           <p

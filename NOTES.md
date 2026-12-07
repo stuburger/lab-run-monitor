@@ -113,6 +113,11 @@ hundreds of events but not for long runs.
 needless reconnects. A narrower setting makes a real hole wait longer.
 - **F7**, above.
 
+- **A run opened after it started shows only the latest attempt of each
+  step.** From the rail, a link or a reload, the screen applies the snapshot
+  and resumes from its seq (O4), so a failure retried before it was opened
+  is not shown. The screen says so (O22).
+
 ## 3. An event for a step never seen
 
 - It creates the attempt from that event alone (O9). A partial record that is

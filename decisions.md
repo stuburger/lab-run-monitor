@@ -480,6 +480,12 @@ the same way a link does (O20).
   (the contract change in NOTES question 4).
 - Not chosen: a dropdown (hides the failed runs a person is looking for);
   showing the failing step per run (needs a snapshot per run every poll).
+- Found in the browser: a run opened after it started (rail, link, reload)
+  shows the snapshot, each step's latest attempt; a failure retried before
+  it was opened, and its history line, are not shown (O4 resumes from the
+  snapshot's seq). Not changed: the screen says so instead ("Opened after it
+  started…", `e2e/runs.spec.ts` "a run opened after it started"). Replaying
+  from seq 0 would recover short runs and raise a gap banner on long ones.
 - Tests: `api.test.ts` ("listRuns": newest first), `e2e/runs.spec.ts`
   (newest first, the current run marked, choosing a run opens it). Passing.
 

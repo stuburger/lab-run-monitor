@@ -138,3 +138,27 @@ test('a run the simulator will not create says so', async ({ page }) => {
   )
   await expect(page.getByTestId('run-status')).toHaveText('no run')
 })
+
+// Opening a run that has already started shows the snapshot: each step's
+// latest attempt. What came before it (a failure that was retried) is not
+// replayed, so the screen says so (decisions.md O22).
+test.describe('a run opened after it started', () => {
+  test('says earlier attempts are not shown', async ({ page }) => {
+    await page.goto('/?debug')
+    await page.getByTestId('scenario').selectOption('clean')
+    await page.getByTestId('start-run').click()
+    await expect(page).toHaveURL(/run=r-\d+/)
+    await expect(page.getByTestId('joined-note')).toHaveCount(0)
+    await page.reload()
+    await expect(page.getByTestId('joined-note')).toContainText(
+      'latest attempt of each step',
+    )
+  })
+
+  test('a run started on this page has no note', async ({ page }) => {
+    await page.goto('/?run=r-1')
+    await page.getByTestId('start-run').click()
+    await expect(page.getByTestId('run-status')).not.toContainText('r-1 —')
+    await expect(page.getByTestId('joined-note')).toHaveCount(0)
+  })
+})
