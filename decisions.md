@@ -392,7 +392,12 @@ the screen knows.
 - `selectAxisEnd(state)`; `Timeline` takes an optional `axisEnd` prop.
 - Lost: how long a run has been blocked. The failure card shows when the
   step failed instead (O16).
-- Tests: `runState.axis.test.ts` (8). Passing.
+- Added 2026-12-07: before any step has started (no run, or only
+  `step.dispatched` so far) the axis has no ticks. `Timeline` anchored it to
+  `now` at both ends, so a moving 1 s window flickered "0s 1s" with no run on
+  screen. Found by hand.
+- Tests: `runState.axis.test.ts` (8); `e2e/timeline.spec.ts` ("before any
+  step has started, the axis is empty and still"). Passing.
 
 ### O17. How do we see what reached the browser during a live run?
 **Accepted 2026-12-07.** A debug view, off by default: a header toggle

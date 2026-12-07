@@ -51,15 +51,20 @@ export function Timeline({
         <div className="flex border-b border-slate-300">
           <div className="shrink-0" style={{ width: LABEL_W }} />
           <div className="relative h-5" style={{ width: WIDTH }}>
-            {ticks(origin, right).map((t) => (
-              <span
-                key={t}
-                className="absolute top-0 -translate-x-1/2 text-[10px] text-slate-400 tabular-nums"
-                style={{ left: x(t) }}
-              >
-                {Math.round((t - origin) / 1000)}s
-              </span>
-            ))}
+            {/* No step has started: no time has passed on this run, so no
+                axis. Without this, origin and right are both `now` and
+                the ticks of a moving 1 s window flicker 0s/1s (O18). */}
+            {t0 !== null &&
+              ticks(origin, right).map((t) => (
+                <span
+                  key={t}
+                  data-testid="tick"
+                  className="absolute top-0 -translate-x-1/2 text-[10px] text-slate-400 tabular-nums"
+                  style={{ left: x(t) }}
+                >
+                  {Math.round((t - origin) / 1000)}s
+                </span>
+              ))}
           </div>
         </div>
         {DEVICES.map((device) => {
@@ -98,10 +103,18 @@ export function Timeline({
                       data-refused={a.refused ? 'true' : 'false'}
                       data-start={String(start)}
                       data-end={a.endedAt === null ? '' : String(a.endedAt)}
-                      data-highlighted={highlight === `${a.stepId}#${a.attempt}` ? 'true' : 'false'}
-                      onMouseEnter={onHover && (() => onHover(`${a.stepId}#${a.attempt}`))}
+                      data-highlighted={
+                        highlight === `${a.stepId}#${a.attempt}`
+                          ? 'true'
+                          : 'false'
+                      }
+                      onMouseEnter={
+                        onHover && (() => onHover(`${a.stepId}#${a.attempt}`))
+                      }
                       onMouseLeave={onHover && (() => onHover(null))}
-                      onClick={onSelect && (() => onSelect(`${a.stepId}#${a.attempt}`))}
+                      onClick={
+                        onSelect && (() => onSelect(`${a.stepId}#${a.attempt}`))
+                      }
                       title={`${a.stepId} (attempt ${a.attempt}) — ${a.status}`}
                       className={`absolute top-2 h-7 rounded text-[10px] leading-7 px-1 overflow-hidden whitespace-nowrap ${barTone(a.status)}${highlight === `${a.stepId}#${a.attempt}` ? ' ring-2 ring-amber-500 z-10' : ''}`}
                       style={{ left, width }}

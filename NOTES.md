@@ -170,6 +170,7 @@ Every decision also had options I chose not to build:
   - Shows the debug view (O17).
 - **`Timeline.tsx`:** takes optional props `knownUntil` (O11), `axisEnd`
   (O18), `onSelect` (O16), and `highlight` and `onHover` (O17).
+  Draws no axis ticks until a step has started (O18).
 
 ## Where this differs from the reference
 
@@ -196,9 +197,9 @@ transcript into `ai/conversation.md`:
 
 - The brief was clear, although it intentionally left a lot up for  
   interpretation. For example, it does not say what you, the reviewer, will find most  
-  compelling,  i certainly curated my prompting more than i typically would. But I think that resulted in better documentation that I'd be happy to share with my team. 
+  compelling,  I certainly curated my prompting more than i typically would. But I think that resulted in better documentation that I'd be happy to share with my team. 
 - It took about 7 hours against the suggested 2–4. The extra time went on
   documentation, which I chose to do.
-- [What was worth the time, what was not]
-- [What got in the way]
+- Absolutely worth the time - I've enjoyed getting my head into a meaty problem. It was rewarding to feel like I'd internalised a little bit more of the domain. 
+- Finding the time - I'm a full time dad with a full time job! 
 - [What I would change]

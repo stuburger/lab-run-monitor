@@ -73,3 +73,19 @@ test('gate 2: a running step is not given an end it has not reported', async ({
     ).toBeNull()
   }
 })
+
+test('before any step has started, the axis is empty and still (O18)', async ({
+  page,
+}) => {
+  await page.goto('/')
+  // No run: nothing has happened, so there is no time to show.
+  await expect(page.getByTestId('timeline')).toBeVisible()
+  await page.waitForTimeout(1_000) // several ticks of the 250ms clock
+  await expect(page.getByTestId('tick')).toHaveCount(0)
+
+  // Once a step starts, the axis appears.
+  await page.getByTestId('start-run').click()
+  await expect(page.getByTestId('tick').first()).toBeVisible({
+    timeout: 20_000,
+  })
+})
