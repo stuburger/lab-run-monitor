@@ -370,6 +370,9 @@ Implemented in `selectConnection`, most serious first:
   `service_ticket`).
 - `selectFailures(state)` returns what each card needs, including the action:
   `retry`, `retry-requested` or `none`.
+- Added with O19: the card says what the failure is holding up ("Holding up:
+  combine, read_plate"), the unfinished steps downstream of it, from
+  `depends_on`. `FailureView.holdingUp`; empty for history.
 - Not built: retry-all, acknowledging or dismissing a failure, notifications.
 - Implemented: `selectFailures`, `applyRetryRequested` (`runState.ts`);
   `retryStep` returns `{ok, nextAttempt}` or `{ok: false, error, message}`,
@@ -411,6 +414,48 @@ the screen knows.
 - The scenario picker (P7) lives here, so a scientist never sees it.
 - Tests: `e2e/debug.spec.ts` (6 specs: hidden by default, toggle remembered,
   log in seq order, hover both ways). Passing.
+
+### O19. Should the screen show the workflow, the definition of what is running, and where?
+**Accepted and implemented 2026-12-07.** Yes: drawn flat on the page, above
+the timeline, below the failures.
+- Why: the timeline shows what the instruments did, never what the run is.
+  Nothing said that `combine` waits on three steps, or what a failure holds
+  up. The job spec: "show what moved and why".
+- Source: the snapshot's `depends_on`, the run's own definition (not
+  `GET /workflows`, the default one). Nothing before the snapshot.
+- Layout as GitHub Actions draws a DAG: one column per dependency depth (a
+  step sits one column after its latest dependency), rows in the order the
+  run lists its steps, a curve from each step to each step that waits on it.
+  Each step's swatch is its latest attempt's colour (`barTone`); `pending`
+  before any attempt; `#n` after a retry.
+- Hovering a step lights up every bar of it (and its event lines in debug);
+  hovering a bar lights up its step. On by default, not only in debug
+  (`lib/highlight.ts`: a step id covers every `step#attempt`).
+- Not chosen: a sheet or a dialog (a step before you see it; the definition
+  is context for the timeline, so it sits next to it); drawing it inside the
+  timeline (lanes are devices, not steps).
+- `selectWorkflow(state)` returns nodes (column, row, status, attempt) and
+  edges; a dependency on a step the run does not have draws no edge; a cycle
+  is drawn, not followed.
+- Tests: `workflow.test.ts` (7), `e2e/workflow.spec.ts` (drawn above the
+  timeline, statuses, hover both ways, hover without debug). Passing.
+
+### O20. Can someone arrive at a run that is already in trouble?
+**Accepted and implemented 2026-12-07.** Yes: the run is in the URL.
+- Why: the run id lived only in React state. A reload or a second tab during
+  a blocked run showed "no run": the failure and its retry were gone. The job
+  spec: "users arrive precisely when something has gone wrong".
+- Starting a run sets `?run=r-n` (keeping `?debug`); a page opened with it
+  joins that run. Joining late already worked: snapshot first (O4), each
+  step's `error` in the snapshot.
+- A run the simulator does not have (404): the header says "no run r-n on
+  this simulator", the URL drops it, and the snapshot is not retried.
+  `api.ts` throws `HttpError` with the status, so a 404 is told apart from a
+  blip.
+- Still open: F7 (run ids restart with the simulator, so an old link can
+  land on a new run).
+- Tests: `e2e/rejoin.spec.ts` (reload a blocked run and retry it; a second
+  tab sees the plate reader failure; an unknown run stops). Passing.
 
 ---
 
