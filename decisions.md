@@ -457,6 +457,32 @@ the timeline, below the failures.
 - Tests: `e2e/rejoin.spec.ts` (reload a blocked run and retry it; a second
   tab sees the plate reader failure; an unknown run stops). Passing.
 
+### O21. What does the screen show before there is a run?
+**Accepted and implemented 2026-12-07.** The workflow a new run will follow,
+every step pending, with the empty timeline under it.
+- Source: `GET /workflows`, the provided endpoint (Go field names: `ID`,
+  `DeviceID`, `DependsOn`), parsed with Zod in `fetchWorkflow`. Once a run's
+  snapshot arrives, the run's own `depends_on` replaces it (O19).
+- `workflowFromDefinition` and `selectWorkflow` share one layout.
+- Tests: `api.test.ts` ("fetchWorkflow", 2), `workflow.test.ts` ("the
+  workflow before a run"), `e2e/runs.spec.ts` (no run: 7 steps, all
+  pending). Passing.
+
+### O22. How does someone find a run other than the one on screen?
+**Accepted and implemented 2026-12-07.** A rail on the left listing every run
+the simulator holds, newest first, each with its status. Choosing one opens it
+the same way a link does (O20).
+- `GET /runs` (provided), polled every 2 s, so a run started in another tab
+  or by a script appears, and the others' statuses move on.
+- The run on screen shows this screen's status for it (O13); the others show
+  the server's. So a run retried elsewhere reads `blocked` in the rail until
+  it completes: the engine publishes nothing when a blocked run runs again
+  (the contract change in NOTES question 4).
+- Not chosen: a dropdown (hides the failed runs a person is looking for);
+  showing the failing step per run (needs a snapshot per run every poll).
+- Tests: `api.test.ts` ("listRuns": newest first), `e2e/runs.spec.ts`
+  (newest first, the current run marked, choosing a run opens it). Passing.
+
 ---
 
 ## Found while implementing

@@ -29,7 +29,7 @@ quickly: me now, a teammate later, or me in six months on a production
 system.
 - There are two documents:
   - `decisions.md` holds every decision with its options and the one chosen
-  (O1–O20). It also records bugs found while building (F1–F8) and process
+  (O1–O22). It also records bugs found while building (F1–F8) and process
   choices (P1–P7).
   - A reference page has a screen, an event log and a sequence diagram for
   each state, and each decision with its code:
@@ -92,6 +92,8 @@ Every decision also had options I chose not to build:
 | O18 the axis once nothing is running       | Stop at the latest end                                                                                               | Always follow `now` (the starter); stop on run status                                                                      |
 | O19 showing the workflow | Flat on the page above the timeline, one column per dependency depth, linked to the bars by hover | A sheet or a dialog; drawing it inside the timeline |
 | O20 arriving at a run already in trouble | The run in the URL (`?run=r-n`); a run the simulator does not have says so | — |
+| O21 the screen before a run | The workflow from `GET /workflows`, every step pending | An empty page |
+| O22 finding another run | A rail of every run, newest first, polled | A dropdown; the failing step per run |
 | P7 starting a run with a chosen failure    | Optional `{"fail_step"}` on `POST /runs`, picked in the debug view                                                   | Restart the simulator with a knob (P3, reversed); new workflow files                                                       |
 
 
@@ -202,6 +204,7 @@ $ curl -X POST localhost:5002/runs/r-2/steps/read_plate/retry -d '{"attempt":1}'
   - `createRun` takes an optional failing step (P7).
   - A non-OK response throws `HttpError` with its status, so a 404 is told
     apart from a blip (O20).
+  - `listRuns` sorts newest first; `fetchWorkflow` added (O21, O22).
 - **`socket.ts`:** `connect` returns `SocketHandle {close, reconnect}` instead
 of a close function.
 - **`runState.ts`:** `applySnapshot` takes `unknown` and parses it itself.
@@ -215,6 +218,7 @@ of a close function.
   - Shows the debug view (O17).
   - Shows the workflow above the timeline (O19).
   - Keeps the run in the URL and joins it on load (O20).
+  - Shows the workflow before a run (O21) and a rail of every run (O22).
 - **`Timeline.tsx`:** takes optional props `knownUntil` (O11), `axisEnd`
 (O18), `onSelect` (O16), and `highlight` and `onHover` (O17).
 Draws no axis ticks until a step has started (O18). Has a key for the bar
