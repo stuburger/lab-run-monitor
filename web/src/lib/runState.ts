@@ -298,12 +298,26 @@ function derive(state: RunState): Derived {
     const attempts = new Map<string, Attempt>()
     const base = state.base
     const covered = base?.seq ?? 0
-    const latest = new Map<string, number>() // step -> attempt in snapshot
+    // step -> the lowest attempt the snapshot speaks for. Older attempts of
+    // that step are taken from the log.
+    const latest = new Map<string, number>()
     let runStatus = base?.run.status ?? 'unknown'
+    const events = selectEvents(state)
+    const failedInLog = new Set(
+      events
+        .filter((e) => e.seq <= covered && e.type === 'step.failed')
+        .map((e) => key(e.step_id ?? '', e.attempt ?? 0)),
+    )
 
     for (const st of base?.run.steps ?? []) {
-      latest.set(st.id, st.attempt)
-      // attempt 0 never ran; pending means not yet dispatched (or a claimed retry)
+      // A claimed retry is `pending` at the attempt that failed, its error
+      // already cleared: the snapshot speaks only for the next attempt, and
+      // the failure is taken from the log (code review #1). Pending without
+      // a logged failure means not yet dispatched.
+      const claimedRetry =
+        st.status === 'pending' && failedInLog.has(key(st.id, st.attempt))
+      latest.set(st.id, claimedRetry ? st.attempt + 1 : st.attempt)
+      // attempt 0 never ran; a pending row holds no attempt that has run
       if (st.attempt < 1 || st.status === 'pending') continue
       attempts.set(key(st.id, st.attempt), {
         stepId: st.id,
@@ -317,7 +331,7 @@ function derive(state: RunState): Derived {
       })
     }
 
-    for (const e of selectEvents(state)) {
+    for (const e of events) {
       if (e.seq <= covered) {
         // Covered by the snapshot. Only history it cannot hold is taken.
         const snapAttempt = latest.get(e.step_id ?? '')

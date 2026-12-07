@@ -359,3 +359,14 @@ func TestStalledSubscriberIsClosed(t *testing.T) {
 		cancelStalled()
 	}()
 }
+
+// Code review #6: a subscriber's channel does not grow with the replay buffer.
+// Falling minSubSize behind closes it, and it resumes from the buffer, so a
+// larger channel buys nothing but memory per viewer.
+func TestSubscriberChannelDoesNotScaleWithBuffer(t *testing.T) {
+	_, ch, _, cancel := NewStream(100_000).Subscribe(0)
+	defer cancel()
+	if got := cap(ch); got != minSubSize {
+		t.Fatalf("subscriber channel holds %d events, want %d", got, minSubSize)
+	}
+}

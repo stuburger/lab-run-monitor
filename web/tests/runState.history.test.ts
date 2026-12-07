@@ -119,6 +119,35 @@ describe('snapshot against the log (O8)', () => {
       21,
     )
   })
+
+  // Code review #1: a claimed retry shows as pending at the same attempt in the snapshot.
+  // The failed attempt it replaces is only in the log, and must stay there.
+  test('a snapshot taken between a retry claim and its dispatch keeps the failed attempt', () => {
+    const claimed = snapshot(18, [
+      {
+        id: 'warm_reagent_plate',
+        device_id: 'incubator-1',
+        depends_on: null,
+        status: 'pending',
+        attempt: 1,
+        started_at: null,
+        ended_at: null,
+        error: null,
+      },
+    ])
+    const s = applySnapshot(fold(CLEAN.slice(0, 18)), claimed)
+    const a = find(s, 'warm_reagent_plate', 1)
+    expect(a?.status).toBe('failed')
+    expect(a?.error?.code).toBe('SETPOINT_NOT_REACHED')
+  })
+
+  // Code review #4: an error body is not a snapshot.
+  test('a response that is not a snapshot is ignored, not applied', () => {
+    const s = fold(CLEAN.slice(0, 5))
+    const notASnapshot = { error: 'no such run' } as unknown as Snapshot
+    expect(applySnapshot(s, notASnapshot)).toBe(s)
+    expect(() => selectTracks(applySnapshot(s, notASnapshot))).not.toThrow()
+  })
 })
 
 describe('events for another run (F4)', () => {

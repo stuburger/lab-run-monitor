@@ -58,6 +58,11 @@ func TestRetryContract(t *testing.T) {
 			body: `{"attempts":1}`, wantCode: 400, wantError: "bad_request", wantStatus: StatusFailed, wantTry: 1},
 		{name: "malformed body", step: "warm_reagent_plate", setup: set(StatusFailed, 1, retryable),
 			body: `{`, wantCode: 400, wantError: "bad_request", wantStatus: StatusFailed, wantTry: 1},
+		// Code review #8: data after the object is refused, not silently ignored.
+		{name: "trailing data after the object", step: "warm_reagent_plate", setup: set(StatusFailed, 1, retryable),
+			body: `{"attempt":1} junk`, wantCode: 400, wantError: "bad_request", wantStatus: StatusFailed, wantTry: 1},
+		{name: "two objects", step: "warm_reagent_plate", setup: set(StatusFailed, 1, retryable),
+			body: `{"attempt":1}{"attempt":2}`, wantCode: 400, wantError: "bad_request", wantStatus: StatusFailed, wantTry: 1},
 		{name: "unknown step", step: "no_such_step",
 			body: `{"attempt":1}`, wantCode: 404, wantError: "unknown_step"},
 	}

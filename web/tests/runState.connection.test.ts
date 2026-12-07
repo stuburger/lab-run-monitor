@@ -3,6 +3,9 @@
 import { describe, expect, test } from 'vitest'
 import fixture from './fixtures/run-with-retry.json'
 import {
+  applyResync,
+  isGapFrame,
+  selectResyncDue,
   HOLE_AFTER,
   applyMessage,
   applyTransport,
@@ -108,6 +111,44 @@ describe('gap frame', () => {
       'gap',
     )
   })
+
+  // Code review #5: only seqs the client does not hold were lost.
+  test('the gap note counts only seqs this client never received', () => {
+    // holds 1–11 and 13–20, missing 12; reconnects from 11; buffer starts at 18
+    const s = fold(
+      [
+        ...CLEAN.filter((e) => e.seq <= 20 && e.seq !== 12),
+        { type: 'gap', from: 11, earliest: 18 },
+      ],
+      open(),
+    )
+    const note = selectConnection(s).note ?? ''
+    expect(note).toMatch(/event 12 could not/)
+    expect(note).not.toMatch(/12–17/)
+  })
+
+  test('a second gap is described too', () => {
+    const s = fold(
+      [
+        ...CLEAN.slice(0, 8),
+        { type: 'gap', from: 8, earliest: 15 },
+        ...CLEAN.filter((e) => e.seq >= 15 && e.seq <= 20),
+        { type: 'gap', from: 20, earliest: 25 },
+        ...CLEAN.filter((e) => e.seq >= 25),
+      ],
+      open(),
+    )
+    const note = selectConnection(s).note ?? ''
+    expect(note).toMatch(/9–14/)
+    expect(note).toMatch(/21–24/)
+  })
+
+  // Code review #7: one definition of a gap frame, shared by runState and RunPage.
+  test('a gap frame needs numeric from and earliest', () => {
+    expect(isGapFrame({ type: 'gap', from: 8, earliest: 15 })).toBe(true)
+    expect(isGapFrame({ type: 'gap' })).toBe(false)
+    expect(isGapFrame({ type: 'gap', from: '8', earliest: 15 })).toBe(false)
+  })
 })
 
 describe('frames this client does not recognise', () => {
@@ -159,6 +200,20 @@ describe('fetching a missing seq (O5, O6)', () => {
     expect(selectMissingSeq(s)).toBeNull()
     expect(selectConnection(s).status).toBe('gap')
     expect(selectConnection(s).note).toMatch(/event 11 could not/)
+  })
+
+  // Code review #3: the "reconnect once per missing seq" guard lives in the run state,
+  // so a new run (a new state) starts without it.
+  test('a reconnect is due once per missing seq', () => {
+    const s = fold(withHole, open())
+    expect(selectResyncDue(s)).toBe(11)
+    expect(selectResyncDue(applyResync(s, 11))).toBeNull()
+  })
+
+  test('a new run is not blocked by the previous run having fetched the same seq', () => {
+    const previous = applyResync(fold(withHole, open()), 11)
+    expect(selectResyncDue(previous)).toBeNull()
+    expect(selectResyncDue(fold(withHole, open()))).toBe(11)
   })
 })
 
