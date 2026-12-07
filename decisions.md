@@ -409,3 +409,4 @@ all are fixed:
       type, spacing). Not their logo or name as branding: the page is mine,
       about their exercise, and must not pass as theirs.
 - [x] O11, O13 decided and implemented. F7 deferred, in `NOTES.md` question 2.
+- [x] `ai/export.py` written. Run it on the final transcript at submission.

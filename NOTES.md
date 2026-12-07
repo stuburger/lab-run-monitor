@@ -2,12 +2,14 @@
 
 ## Time
 
-About 6 hours:
-- About 2 hours reading the code, without AI, including learning how Go
+About 7 hours in total:
+- About 2 hours reading the code without AI, including learning how Go
   handles concurrency (goroutines, channels, `sync.Mutex`).
 - About 4 hours across three AI sessions (2, 6 and 7 December), with some
-  multitasking. Transcript timestamps show 4.6 hours of activity once idle
-  gaps over 5 minutes are removed.
+  multitasking. The transcript timestamps show 4.6 hours of activity once
+  gaps of more than 5 minutes are removed.
+- About 1 more hour to finish: this note, the `ai/` export and the reference
+  page.
 
 ## How I worked
 
@@ -30,21 +32,39 @@ About 6 hours:
 
 ## 1. What I deliberately did not build
 
+My approach was to build everything Problem 1 asks for. I stopped where going
+further would add code I could not explain line by line. That limit is about
+keeping my own understanding of the system ahead of the code; it is not a
+missing feature.
+
 - **The Problem 2 failure surface (O15, O16).** The retry endpoint is built
   and tested (O12): it is idempotent by attempt, and every refusal returns
   `{error, message, step}`. The screen that shows failures and offers a retry
-  is not built. I stopped to keep the amount of code I don't understand small:
-  everything here I can explain line by line, and the surface would have been
-  the first part I could not.
-- **A `run.resumed` event in the engine.** The client infers the run status
-  instead (O13).
+  is next.
 - **A fix for F7.** After a simulator restart, run ids start again at `r-1`,
   so a page still open on the old `r-1` shows the new run as if it were the
   old one. Production run ids are unique, so only the server-side half of the
   fix would matter.
-- Every decision in `decisions.md` names the options not taken and why. Two
-  examples: growing the replay buffer without limit (O1), and a fifth
-  connection status (O6).
+
+Every decision also had options I chose not to build:
+
+| Decision | Built | Not built |
+| --- | --- | --- |
+| O1 buffer full | Evict the oldest (circular buffer) | Grow without limit; make `Publish` wait for room |
+| O2 slow subscriber | Close its channel; it resumes from the buffer | Drop its events silently (the starter); an unbounded queue; per-subscriber cursors into the buffer (the approach at scale) |
+| O3 resume past the buffer | A gap frame before the backlog | A close code; HTTP 410 before the upgrade |
+| O4 first connection | Snapshot first, then connect from its seq | Connect and fetch at once (the starter) |
+| O5 a seq never arrives | Reconnect from the last unbroken seq | Write it off as a gap after N seqs; wait indefinitely |
+| O6 status while a seq is missing | `stale`, with the seq named | `gap`; a fifth status |
+| O7 state shape | Keep every event by seq, derive attempts | Update attempts in place |
+| O8 snapshot against events | Newest snapshot by seq wins; older attempts from the log | Replay every event on top of the snapshot (the provided tests reject it) |
+| O9 event for an attempt never seen | Create it from that event | Drop the event; mark the record incomplete |
+| O10 after a gap | Refetch the snapshot | Leave the ends the gap hid unknown |
+| O11 running bars while not updated | Keep growing, wash out the unknown part | Stop the bar; grow it unmarked; a new colour |
+| O12 repeated retry | Idempotent by attempt | Idempotency keys stored on the server |
+| O13 run status after a retry | Infer it in the client | Show the server's `blocked`; a new engine event |
+| O14 banner before a run | Nothing until there is a run id | "Connecting to the run." |
+| P3 run templates | Restart the simulator with a knob | Templates in `POST /runs` |
 
 ## 2. Where the state layer is most likely to break
 
@@ -127,12 +147,21 @@ About 6 hours:
 
 ## AI conversations
 
-In `ai/`. [How they were exported, and anything left out.]
+In `ai/`. I worked with Claude Code. `ai/export.py` turns the session
+transcript into `ai/conversation.md`:
+- What I typed and what Claude wrote, in order, with a timestamp per message.
+- Each tool call as one line (the tool and what it did). Tool output is left
+  out: it is mostly file contents and test runs that are already in the repo.
+- Turns I rewound are left out, and so are harness messages (reminders,
+  background-task notices).
+- My home directory and email are redacted.
+- Left out: one short session on 6 December about recovering the lost
+  conversation, which has nothing about the exercise in it.
 
 ## Feedback on the exercise
 
 - [Was the brief clear; what I had to guess]
-- It took about 6 hours against the suggested 2–4. The extra time went on
+- It took about 7 hours against the suggested 2–4. The extra time went on
   documentation, which I chose to do.
 - [What was worth the time, what was not]
 - [What got in the way]
