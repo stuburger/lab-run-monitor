@@ -40,8 +40,9 @@ export function connect(runId: string, h: SocketHandlers): SocketHandle {
       h.onOpen()
     }
     ws.onmessage = (ev) => {
+      if (typeof ev.data !== 'string') return // text frames only
       try {
-        h.onMessage(JSON.parse(ev.data as string))
+        h.onMessage(JSON.parse(ev.data))
       } catch {
         /* a frame we cannot parse is not a frame we can act on */
       }
@@ -55,20 +56,28 @@ export function connect(runId: string, h: SocketHandlers): SocketHandle {
     ws.onerror = () => ws?.close()
   }
 
+  /** Close the current socket so it can no longer report anything. */
+  const detach = () => {
+    if (!ws) return
+    ws.onopen = ws.onmessage = ws.onclose = ws.onerror = null
+    ws.close()
+    ws = null
+  }
+
   open()
   return {
     close: () => {
+      // Detached, so a close that completes later cannot report into the
+      // next run's state (code review #2).
       stopped = true
       if (timer) clearTimeout(timer)
-      ws?.close()
+      detach()
     },
     reconnect: () => {
       if (stopped || !ws) return
       // Detach first: the old socket's late frames must not interleave with
       // the new one's backlog, and its close may wait on the server (F5).
-      const old = ws
-      old.onopen = old.onmessage = old.onclose = old.onerror = null
-      old.close()
+      detach()
       if (timer) clearTimeout(timer)
       h.onClose()
       open()

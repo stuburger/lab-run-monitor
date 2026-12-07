@@ -1,11 +1,21 @@
-// Provided. Plain fetch against the simulator.
+// Plain fetch against the simulator. Every response is checked: a non-OK
+// status throws, and a body is validated against its schema rather than cast,
+// so a caller never mistakes an error body for data (code review #4).
+import type { z } from 'zod'
+import { CreatedRunSchema, RunListSchema, SnapshotSchema } from './schema'
 import type { Snapshot } from './types'
 
 const BASE = import.meta.env.VITE_SIM_URL ?? 'http://localhost:5002'
 
+/** Throw on a non-OK status; otherwise parse the body with `schema`. */
+async function read<T>(r: Response, schema: z.ZodType<T>): Promise<T> {
+  if (!r.ok) throw new Error(`${r.url}: HTTP ${r.status}`)
+  return schema.parse(await r.json())
+}
+
 export async function createRun(): Promise<string> {
   const r = await fetch(`${BASE}/runs`, { method: 'POST' })
-  return (await r.json()).id as string
+  return (await read(r, CreatedRunSchema)).id
 }
 
 export async function startRun(id: string): Promise<void> {
@@ -14,12 +24,12 @@ export async function startRun(id: string): Promise<void> {
 
 export async function listRuns(): Promise<{ id: string; status: string }[]> {
   const r = await fetch(`${BASE}/runs`)
-  return (await r.json()).runs
+  return (await read(r, RunListSchema)).runs
 }
 
 export async function fetchSnapshot(id: string): Promise<Snapshot> {
   const r = await fetch(`${BASE}/runs/${id}`)
-  return (await r.json()) as Snapshot
+  return read(r, SnapshotSchema)
 }
 
 /**

@@ -8,24 +8,18 @@ import { connect } from '../lib/socket'
 import type { SocketHandle } from '../lib/socket'
 import {
   applyMessage,
+  applyResync,
   applySnapshot,
   applyTransport,
   createRunState,
+  isGapFrame,
   selectConnection,
-  selectMissingSeq,
+  selectResyncDue,
   selectResumeFrom,
   selectRunStatus,
   selectTracks,
 } from '../lib/runState'
 import type { RunState } from '../lib/runState'
-
-function isGapFrame(msg: unknown): boolean {
-  return (
-    typeof msg === 'object' &&
-    msg !== null &&
-    (msg as { type?: unknown }).type === 'gap'
-  )
-}
 
 export function RunPage() {
   const [state, setState] = useState<RunState>(createRunState)
@@ -97,14 +91,14 @@ export function RunPage() {
   // O5: a seq has been missing while HOLE_AFTER later ones arrived. Drop the
   // socket so it reconnects from just below the hole: the buffer replays the
   // missing seq, or the server sends a gap frame. Once per missing seq, so a
-  // seq the network keeps losing cannot make the socket cycle forever.
-  const missing = selectMissingSeq(state)
-  const resynced = useRef<number | null>(null)
+  // seq the network keeps losing cannot make the socket cycle forever; the
+  // guard lives in run state, so a new run starts without it.
+  const due = selectResyncDue(state)
   useEffect(() => {
-    if (missing === null || resynced.current === missing) return
-    resynced.current = missing
+    if (due === null) return
+    setState((s) => applyResync(s, due))
     socket.current?.reconnect()
-  }, [missing])
+  }, [due])
 
   const onStart = useCallback(async () => {
     const id = await createRun()

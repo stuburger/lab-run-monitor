@@ -14,6 +14,7 @@
 // straight into it.
 import type { GapFrame, LabEvent, Snapshot, StepError } from './types'
 import { DEVICES } from './types'
+import { GapFrameSchema, LabEventSchema, SnapshotSchema } from './schema'
 
 export type AttemptStatus = 'dispatched' | 'running' | 'done' | 'failed'
 
@@ -70,8 +71,13 @@ export interface RunState {
   contiguous: number
   /** Highest seq received or covered by a snapshot. */
   maxSeen: number
-  /** The gap frame, once one arrives. It never clears: the loss is permanent. */
-  gap: GapFrame | null
+  /** Every gap frame received. Never cleared: the loss is permanent. */
+  gaps: readonly GapFrame[]
+  /**
+   * The missing seq a reconnect was last requested for (O5). Kept in run
+   * state, so a new run starts without it (code review #3).
+   */
+  resyncedFor: number | null
   transport: Transport
 }
 
@@ -81,7 +87,8 @@ export function createRunState(): RunState {
     events: new Map(),
     contiguous: 0,
     maxSeen: 0,
-    gap: null,
+    gaps: [],
+    resyncedFor: null,
     transport: 'connecting',
   }
 }
@@ -90,8 +97,12 @@ export function createRunState(): RunState {
  * Fold in a snapshot. The newest snapshot by seq wins; an older one, which can
  * arrive after the events that followed it, changes nothing. Its seq is a
  * position the stream has covered, so it advances the resume position.
+ * Anything that is not a snapshot (an error body, say) is ignored.
  */
-export function applySnapshot(state: RunState, snap: Snapshot): RunState {
+export function applySnapshot(state: RunState, input: unknown): RunState {
+  const parsed = SnapshotSchema.safeParse(input)
+  if (!parsed.success) return state
+  const snap = parsed.data
   if (state.base && snap.seq < state.base.seq) return state
   return advance({
     ...state,
@@ -107,9 +118,16 @@ export function applySnapshot(state: RunState, snap: Snapshot): RunState {
  * may send frame types this code has never seen.
  */
 export function applyMessage(state: RunState, msg: unknown): RunState {
-  if (isGapFrame(msg)) return applyGap(state, msg)
-  if (isLabEvent(msg)) return applyEvent(state, msg)
+  const gap = GapFrameSchema.safeParse(msg)
+  if (gap.success) return applyGap(state, gap.data)
+  const event = LabEventSchema.safeParse(msg)
+  if (event.success) return applyEvent(state, event.data)
   return state
+}
+
+/** Whether a frame is a well-formed gap frame. Shared with RunPage. */
+export function isGapFrame(msg: unknown): msg is GapFrame {
+  return GapFrameSchema.safeParse(msg).success
 }
 
 /**
@@ -141,13 +159,21 @@ export function applyTransport(
 }
 
 /**
+ * Record that a reconnect has been requested to fetch `seq`, so RunPage asks
+ * once per missing seq (O5).
+ */
+export function applyResync(state: RunState, seq: number): RunState {
+  return state.resyncedFor === seq ? state : { ...state, resyncedFor: seq }
+}
+
+/**
  * The server cannot replay from+1 .. earliest-1. Those seqs are written off,
- * so the resume position moves past them, and the gap is kept for good.
+ * so the resume position moves past them, and every gap is kept for good.
  */
 function applyGap(state: RunState, g: GapFrame): RunState {
   return advance({
     ...state,
-    gap: state.gap ?? g,
+    gaps: [...state.gaps, g],
     contiguous: Math.max(state.contiguous, g.earliest - 1),
     maxSeen: Math.max(state.maxSeen, g.earliest - 1),
   })
@@ -167,6 +193,8 @@ function advance(state: RunState): RunState {
 /** One track per device, in DEVICES order. Overlapping attempts on one track
  *  are physically impossible -- an instrument does one thing at a time.
  *  A device not in DEVICES gets a track after them, so nothing is dropped. */
+const KNOWN_DEVICES: ReadonlySet<string> = new Set(DEVICES)
+
 export function selectTracks(state: RunState): Track[] {
   return cached(trackCache, state, () => {
     const byDevice = new Map<string, Attempt[]>()
@@ -177,9 +205,7 @@ export function selectTracks(state: RunState): Track[] {
     }
     const order = [
       ...DEVICES,
-      ...[...byDevice.keys()].filter(
-        (d) => !(DEVICES as readonly string[]).includes(d),
-      ),
+      ...[...byDevice.keys()].filter((d) => !KNOWN_DEVICES.has(d)),
     ]
     return order.map((deviceId) => ({
       deviceId,
@@ -202,17 +228,12 @@ export function selectRunStatus(state: RunState): string {
 export function selectConnection(state: RunState): Connection {
   return cached(connectionCache, state, () => {
     const lastSeq = state.contiguous
-    if (state.gap) {
-      const { from, earliest } = state.gap
-      const lost =
-        earliest - 1 > from + 1
-          ? `events ${from + 1}–${earliest - 1}`
-          : `event ${from + 1}`
+    if (state.gaps.length > 0) {
       return {
         status: 'gap',
         lastSeq,
         note:
-          `Reconnected, but ${lost} could not be recovered. Part of this run is missing from the screen.` +
+          `Reconnected, but ${describeLost(state)} could not be recovered. Part of this run is missing from the screen.` +
           // Two facts, one banner: the loss is permanent, and right now
           // nothing new is arriving either.
           (state.transport === 'closed'
@@ -255,6 +276,44 @@ export function selectMissingSeq(state: RunState): number | null {
   return state.maxSeen - state.contiguous >= HOLE_AFTER
     ? state.contiguous + 1
     : null
+}
+
+/**
+ * The missing seq a reconnect should now be requested for: the missing seq,
+ * unless a reconnect was already requested for it. RunPage reconnects when
+ * this is non-null and records it with applyResync.
+ */
+export function selectResyncDue(state: RunState): number | null {
+  const missing = selectMissingSeq(state)
+  return missing !== null && missing !== state.resyncedFor ? missing : null
+}
+
+/**
+ * The seqs every gap frame wrote off that this client never received, as
+ * text: "event 12", "events 9–14", "events 9–14 and 21–24". A gap frame's
+ * range starts at the client's resume position, which can sit below seqs it
+ * already holds, so only those it lacks were lost (code review #5).
+ */
+function describeLost(state: RunState): string {
+  const lost = new Set<number>()
+  for (const g of state.gaps)
+    for (let seq = g.from + 1; seq < g.earliest; seq++)
+      if (!state.events.has(seq)) lost.add(seq)
+  const seqs = [...lost].sort((a, b) => a - b)
+  if (seqs.length === 0) return 'part of the stream'
+  const ranges: string[] = []
+  let start = seqs[0]!
+  let prev = start
+  for (const seq of [...seqs.slice(1), Number.NaN]) {
+    if (seq === prev + 1) {
+      prev = seq
+      continue
+    }
+    ranges.push(start === prev ? `${start}` : `${start}–${prev}`)
+    start = prev = seq
+  }
+  const word = seqs.length === 1 ? 'event' : 'events'
+  return `${word} ${ranges.length > 1 ? ranges.slice(0, -1).join(', ') + ' and ' + ranges.at(-1) : ranges[0]}`
 }
 
 /** What to ask the server to resume from on the next connection attempt:
@@ -420,39 +479,6 @@ function byTime(a: Attempt, b: Attempt): number {
 // ---------------------------------------------------------------------------
 // Frame recognition and caching.
 // ---------------------------------------------------------------------------
-
-const EVENT_TYPES = new Set<string>([
-  'step.dispatched',
-  'step.refused',
-  'step.started',
-  'step.finished',
-  'step.failed',
-  'run.blocked',
-  'run.completed',
-])
-
-function isGapFrame(msg: unknown): msg is GapFrame {
-  if (typeof msg !== 'object' || msg === null) return false
-  const m = msg as Record<string, unknown>
-  return (
-    m.type === 'gap' &&
-    typeof m.from === 'number' &&
-    typeof m.earliest === 'number'
-  )
-}
-
-function isLabEvent(msg: unknown): msg is LabEvent {
-  if (typeof msg !== 'object' || msg === null) return false
-  const m = msg as Record<string, unknown>
-  return (
-    typeof m.type === 'string' &&
-    EVENT_TYPES.has(m.type) &&
-    typeof m.seq === 'number' &&
-    Number.isInteger(m.seq) &&
-    m.seq > 0 &&
-    typeof m.at === 'string'
-  )
-}
 
 // State objects are never mutated, so a WeakMap keyed on them is a safe cache:
 // RunPage re-renders every 250ms and must not re-derive each time.

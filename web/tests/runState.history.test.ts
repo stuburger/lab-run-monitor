@@ -1,7 +1,9 @@
 // How the record is built from a snapshot and the event log: what is kept,
 // what wins, and what a partial record looks like. See decisions.md O7–O9.
 import { describe, expect, test } from 'vitest'
+import { z } from 'zod'
 import fixture from './fixtures/run-with-retry.json'
+import { LabEventSchema } from '../src/lib/schema'
 import {
   applyMessage,
   applySnapshot,
@@ -13,7 +15,8 @@ import {
 } from '../src/lib/runState'
 import type { LabEvent, RunState, Snapshot } from '../src/lib/runState'
 
-const CLEAN = fixture as unknown as LabEvent[]
+// Parsed, not cast: a fixture that drifts from the wire contract fails here.
+const CLEAN: LabEvent[] = z.array(LabEventSchema).parse(fixture)
 const fold = (events: unknown[], from: RunState = createRunState()) =>
   events.reduce<RunState>((s, e) => applyMessage(s, e), from)
 const attempts = (s: RunState) => selectTracks(s).flatMap((t) => t.attempts)
@@ -144,7 +147,7 @@ describe('snapshot against the log (O8)', () => {
   // Code review #4: an error body is not a snapshot.
   test('a response that is not a snapshot is ignored, not applied', () => {
     const s = fold(CLEAN.slice(0, 5))
-    const notASnapshot = { error: 'no such run' } as unknown as Snapshot
+    const notASnapshot = { error: 'no such run' }
     expect(applySnapshot(s, notASnapshot)).toBe(s)
     expect(() => selectTracks(applySnapshot(s, notASnapshot))).not.toThrow()
   })

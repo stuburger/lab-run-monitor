@@ -1,7 +1,9 @@
 // What the screen may claim about its own completeness: the connection
 // states beyond the provided gate-4 tests. See decisions.md O5, O6, O14.
 import { describe, expect, test } from 'vitest'
+import { z } from 'zod'
 import fixture from './fixtures/run-with-retry.json'
+import { LabEventSchema } from '../src/lib/schema'
 import {
   applyResync,
   isGapFrame,
@@ -18,7 +20,8 @@ import {
 } from '../src/lib/runState'
 import type { LabEvent, RunState, Snapshot } from '../src/lib/runState'
 
-const CLEAN = fixture as unknown as LabEvent[]
+// Parsed, not cast: a fixture that drifts from the wire contract fails here.
+const CLEAN: LabEvent[] = z.array(LabEventSchema).parse(fixture)
 const fold = (events: unknown[], from: RunState = createRunState()) =>
   events.reduce<RunState>((s, e) => applyMessage(s, e), from)
 const open = () => applyTransport(createRunState(), 'open')
