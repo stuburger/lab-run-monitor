@@ -3,6 +3,10 @@
 //
 // A bar with no end is still running: it is drawn to the current time and
 // marked, rather than given an end the instrument has not reported.
+//
+// Changed (decisions.md O11): while the screen is not being updated, a running
+// bar keeps growing, but the part after `knownUntil` is washed out. The
+// instrument may have finished in that time; the screen cannot know.
 import { ticks, timeScale } from '../lib/scale'
 import type { Track } from '../lib/runState'
 import { DEVICES } from '../lib/types'
@@ -15,10 +19,13 @@ export function Timeline({
   tracks,
   now,
   t0,
+  knownUntil = null,
 }: {
   tracks: Track[]
   now: number
   t0: number | null
+  /** Epoch ms the screen stopped being updated; null while it is. */
+  knownUntil?: number | null
 }) {
   const origin = t0 ?? now
   const x = timeScale(origin, now, WIDTH)
@@ -83,6 +90,18 @@ export function Timeline({
                     >
                       {a.stepId}
                       {a.attempt > 1 ? ` #${a.attempt}` : ''}
+                      {a.endedAt === null &&
+                        knownUntil !== null &&
+                        knownUntil < now && (
+                          <div
+                            data-testid="unknown-since"
+                            title="Not being updated: this may have ended"
+                            className="absolute inset-y-0 right-0 bg-white/60"
+                            style={{
+                              left: Math.max(x(knownUntil) - left, 0),
+                            }}
+                          />
+                        )}
                     </div>
                   )
                 })}

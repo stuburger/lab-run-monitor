@@ -13,6 +13,7 @@ import {
   applyTransport,
   createRunState,
   applySnapshot,
+  selectBeingUpdated,
   selectConnection,
   selectMissingSeq,
   selectResumeFrom,
@@ -304,5 +305,38 @@ describe('snapshot refetch after a gap (O10)', () => {
     expect(find(s, 'warm_reagent_plate', 2)?.status).toBe('done')
     expect(find(s, 'warm_reagent_plate', 1)?.endedAt).toBeNull()
     expect(selectConnection(s).status).toBe('gap')
+  })
+})
+
+// O11: a running bar is drawn to now only while the screen is being updated.
+// A gap is a loss in the past: once the hole is written off and the socket
+// is open, new events are arriving and running bars are current again.
+describe('whether the screen is being updated (O11)', () => {
+  test('an open socket with nothing missing is being updated', () => {
+    expect(selectBeingUpdated(fold(CLEAN.slice(0, 5), open()))).toBe(true)
+  })
+
+  test('not before the socket opens', () => {
+    expect(selectBeingUpdated(createRunState())).toBe(false)
+  })
+
+  test('not while the socket is closed', () => {
+    const s = applyTransport(fold(CLEAN.slice(0, 5), open()), 'closed')
+    expect(selectBeingUpdated(s)).toBe(false)
+  })
+
+  test('not while a seq is missing', () => {
+    const s = fold(CLEAN.slice(1, 2 + HOLE_AFTER), open())
+    expect(selectMissingSeq(s)).not.toBeNull()
+    expect(selectBeingUpdated(s)).toBe(false)
+  })
+
+  test('again after a gap, once the socket is open and nothing is missing', () => {
+    const s = fold(
+      [{ type: 'gap', from: 0, earliest: 10 }, ...CLEAN.slice(9, 12)],
+      open(),
+    )
+    expect(selectConnection(s).status).toBe('gap')
+    expect(selectBeingUpdated(s)).toBe(true)
   })
 })

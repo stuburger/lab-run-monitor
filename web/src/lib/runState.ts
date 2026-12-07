@@ -268,6 +268,16 @@ export function selectConnection(state: RunState): Connection {
 }
 
 /**
+ * Whether new events are reaching the screen right now: the socket is open
+ * and no seq is missing. A gap is a loss in the past, so it does not count
+ * once the hole is written off. While this is false, a running bar is drawn
+ * as known only up to the moment it became false (decisions.md O11).
+ */
+export function selectBeingUpdated(state: RunState): boolean {
+  return state.transport === 'open' && selectMissingSeq(state) === null
+}
+
+/**
  * The seq missing on this connection, once HOLE_AFTER later seqs have arrived
  * without it; null otherwise. RunPage reconnects when this becomes non-null
  * (decisions.md O5); the resume position stops just below it.
@@ -403,8 +413,34 @@ function derive(state: RunState): Derived {
       }
       merge(attempts, e)
     }
-    return { attempts: [...attempts.values()], runStatus }
+    return {
+      attempts: [...attempts.values()],
+      runStatus: afterRetry(runStatus, attempts),
+    }
   })
+}
+
+/**
+ * Run status once a retry is in play (decisions.md O13). The engine sets the
+ * run `blocked` once and keeps it until `completed`: nothing says it is
+ * running again, and a retry that fails publishes no second `run.blocked`.
+ * So while the server says running or blocked, apply the engine's own rule to
+ * the latest attempt of each step: a failure with nothing active is blocked,
+ * anything else is running.
+ */
+function afterRetry(status: string, attempts: Map<string, Attempt>): string {
+  if (status !== 'running' && status !== 'blocked') return status
+  const latest = new Map<string, Attempt>()
+  for (const a of attempts.values()) {
+    const seen = latest.get(a.stepId)
+    if (!seen || a.attempt > seen.attempt) latest.set(a.stepId, a)
+  }
+  const now = [...latest.values()]
+  const active = now.some(
+    (a) => a.status === 'dispatched' || a.status === 'running',
+  )
+  const failed = now.some((a) => a.status === 'failed')
+  return failed && !active ? 'blocked' : 'running'
 }
 
 /**

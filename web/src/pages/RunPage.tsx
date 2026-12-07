@@ -13,6 +13,7 @@ import {
   applyTransport,
   createRunState,
   isGapFrame,
+  selectBeingUpdated,
   selectConnection,
   selectResyncDue,
   selectResumeFrom,
@@ -28,6 +29,14 @@ export function RunPage() {
   const stateRef = useRef(state)
   stateRef.current = state
   const socket = useRef<SocketHandle | null>(null)
+
+  // When the screen stopped being updated, for the washed-out end of a
+  // running bar (decisions.md O11). Kept here: runState has no clock.
+  const beingUpdated = selectBeingUpdated(state)
+  const [knownUntil, setKnownUntil] = useState<number | null>(null)
+  useEffect(() => {
+    setKnownUntil((t) => (beingUpdated ? null : (t ?? Date.now())))
+  }, [beingUpdated])
 
   // The clock a running bar is drawn against.
   useEffect(() => {
@@ -134,7 +143,7 @@ export function RunPage() {
       {/* No run, nothing to be connected to (decisions.md O14). */}
       {runId && <Banner connection={selectConnection(state)} />}
 
-      <Timeline tracks={tracks} now={now} t0={t0} />
+      <Timeline tracks={tracks} now={now} t0={t0} knownUntil={knownUntil} />
     </div>
   )
 }

@@ -152,9 +152,25 @@ describe('snapshot against the log (O8)', () => {
   })
 
   test('run status comes from the snapshot, then from events above its seq', () => {
-    const s = applySnapshot(createRunState(), warm2Done)
+    const failed = snapshot(
+      18,
+      [
+        {
+          id: 'warm_reagent_plate',
+          device_id: 'incubator-1',
+          depends_on: null,
+          status: 'failed',
+          attempt: 1,
+          started_at: CLEAN[15]!.at,
+          ended_at: CLEAN[16]!.at,
+          error: CLEAN[16]!.error ?? null,
+        },
+      ],
+      'blocked',
+    )
+    const s = applySnapshot(createRunState(), failed)
     expect(selectRunStatus(s)).toBe('blocked')
-    expect(selectRunStatus(fold(CLEAN.slice(21), s))).toBe('completed')
+    expect(selectRunStatus(fold(CLEAN.slice(18), s))).toBe('completed')
   })
 
   test('the snapshot seq is the resume position', () => {
@@ -199,5 +215,68 @@ describe('events for another run (F4)', () => {
     const other = { ...CLEAN[0]!, run_id: 'r-2' }
     expect(applyMessage(s, other)).toBe(s)
     expect(applyMessage(s, CLEAN[0])).not.toBe(s)
+  })
+})
+
+// The engine sets the run `blocked` once and keeps it there until `completed`:
+// no event says the run is running again, and a second failure publishes no
+// second `run.blocked`. The client applies the engine's own rule to the latest
+// attempt of each step: a failure and nothing active is blocked (O13).
+describe('run status after a retry (O13)', () => {
+  const retried = (n: number) => fold(CLEAN.slice(0, n))
+
+  test('blocked once the failure stops the run', () => {
+    expect(selectRunStatus(retried(18))).toBe('blocked')
+  })
+
+  test('running again once the retry is dispatched', () => {
+    expect(selectRunStatus(retried(19))).toBe('running')
+    expect(selectRunStatus(retried(21))).toBe('running')
+  })
+
+  test('a dispatch that arrives before the run.blocked it follows still reads running', () => {
+    const s = fold([...CLEAN.slice(0, 17), CLEAN[18], CLEAN[17]])
+    expect(selectRunStatus(s)).toBe('running')
+  })
+
+  test('blocked again when the retry fails, with no second run.blocked', () => {
+    const at = CLEAN[19]!.at
+    const failedAgain = [
+      ...CLEAN.slice(0, 20),
+      {
+        ...CLEAN[16]!,
+        seq: 21,
+        attempt: 2,
+        at,
+      },
+    ]
+    expect(selectRunStatus(fold(failedAgain))).toBe('blocked')
+  })
+
+  test('a blocked snapshot whose rows show the retry running reads running', () => {
+    const s = applySnapshot(
+      createRunState(),
+      snapshot(
+        20,
+        [
+          {
+            id: 'warm_reagent_plate',
+            device_id: 'incubator-1',
+            depends_on: null,
+            status: 'running',
+            attempt: 2,
+            started_at: CLEAN[19]!.at,
+            ended_at: null,
+            error: null,
+          },
+        ],
+        'blocked',
+      ),
+    )
+    expect(selectRunStatus(s)).toBe('running')
+  })
+
+  test('completed stays completed', () => {
+    expect(selectRunStatus(fold(CLEAN))).toBe('completed')
   })
 })
