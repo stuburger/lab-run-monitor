@@ -29,7 +29,7 @@ quickly: me now, a teammate later, or me in six months on a production
 system.
 - There are two documents:
   - `decisions.md` holds every decision with its options and the one chosen
-  (O1–O22). It also records bugs found while building (F1–F8) and process
+  (O1–O22). It also records bugs found while building (F1–F9) and process
   choices (P1–P7).
   - A reference page has a screen, an event log and a sequence diagram for
   each state, and each decision with its code:
@@ -41,7 +41,9 @@ with `?debug` (or the header toggle); it also has the scenario picker that
 starts a run with a chosen failure (P7). The workflow above the timeline
 works the same way: hover a step and its bars light up (O19).
 - I wrote tests before the implementation for each decision, then ran
-`/code-review` over the work and fixed all eight of its findings (F8).
+`/code-review` over the work and fixed all eight of its findings (F8). A
+second `/code-review` after Problem 2 found nine: seven fixed the same way,
+two already recorded as decisions (F9).
 
 ## 1. What I deliberately did not build
 
@@ -196,6 +198,7 @@ $ curl -X POST localhost:5002/runs/r-2/steps/read_plate/retry -d '{"attempt":1}'
 - **`http.go`:**
   - Removes the server-wide `held` buffer (F4).
   - `createRun` reads an optional `{"fail_step"}` body (P7).
+  - `listRuns` reads each run's status under the run's lock (F9).
 - **`retry.go`:** `ClaimRetry(stepID) (int, bool)` becomes
 `ClaimRetry(stepID, seen int) Claim`, so a refusal can say why.
 - **`api.ts`:**

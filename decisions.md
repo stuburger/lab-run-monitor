@@ -554,6 +554,43 @@ all are fixed:
    from `runState`, a Zod schema.
 8. The retry body accepted trailing data. Now 400 `bad_request`.
 
+### F9. Second code review, 2026-12-07
+`/code-review` over `main...HEAD`, after Problem 2, O19–O22 and the gap check,
+found nine issues. Seven are fixed, each with a test written first and seen
+failing; two are recorded decisions.
+1. An attempt replaced inside a gap stayed `running` to now forever and kept
+   the axis moving (worse than F3: the bar grew after the run completed). A
+   later attempt of the same step means this one failed, so `derive` closes
+   it: `failed`, `endLost`, drawn washed out to the next attempt's start.
+   `endedAt` stays null: the end is still not guessed.
+2. A frame with a seq that did not parse as an event (a newer server's event
+   type) left a hole no reconnect could fill: the screen went stale for good.
+   Its seq now counts as received (`unreadable`); nothing is drawn from it.
+3. `GET /runs` read each run's `Status` without the run's lock: a data race,
+   now polled every 2 s by the runs rail (O22). Read under `r.Mu`.
+4. A retry answered after switching runs was applied to the run on screen.
+   Dropped unless the run is still the one it was sent for.
+5. A late 404 for a run already left cleared the run opened since. Ignored
+   once the effect is cleaned up.
+6. (decision) The server keeps `blocked` after a retry: O13, O22, NOTES
+   question 4.
+7. A `FAIL_STEP` naming no step refused every run (P7 made it so); `onStart`
+   swallowed the error. Only a caller's `fail_step` is refused now; a failed
+   start is shown.
+8. (decision) Resuming past `lastSeq` after a simulator restart: F7.
+9. A refusal (device busy) was counted as a dispatch, so the workflow showed
+   the step `dispatched` and a retried failure turned to history before its
+   retry was sent. Attempts now record `dispatched`.
+- Also: the incubator retry spec raced the engine (dispatch can follow the
+  202 within one tick). It now holds the 202 to see the disabled button.
+- Tests: `runState.connection.test.ts` ("frames this client does not
+  recognise", "snapshot refetch after a gap"), `runState.history.test.ts`
+  ("dispatched and refused attempts"), `runState.failures.test.ts`,
+  `workflow.test.ts`, `runs_test.go` (`TestListRunsWhileARunMoves` under
+  `-race`, FAIL_STEP case), `e2e/runs.spec.ts` ("answers that arrive after
+  switching runs", "a run the simulator will not create says so"). The
+  retry-after-switch spec was also run with the guard removed: it fails.
+
 ---
 
 ## To do before submission
