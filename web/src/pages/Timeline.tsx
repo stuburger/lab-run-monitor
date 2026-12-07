@@ -90,7 +90,10 @@ export function Timeline({
                 {(track?.attempts ?? []).map((a) => {
                   const start = a.startedAt ?? a.endedAt
                   if (start === null) return null
-                  const end = a.endedAt ?? now
+                  // A lost end (F9 #1): drawn to the latest it can have
+                  // ended, the next attempt's start, never to now.
+                  const end =
+                    a.endedAt ?? (a.endLost ? (a.endBy ?? start) : now)
                   const left = x(start)
                   const width = Math.max(Math.min(x(end), WIDTH) - left, 3)
                   return (
@@ -116,13 +119,21 @@ export function Timeline({
                       onClick={
                         onSelect && (() => onSelect(`${a.stepId}#${a.attempt}`))
                       }
-                      title={`${a.stepId} (attempt ${a.attempt}) — ${a.status}`}
+                      data-end-lost={a.endLost ? 'true' : 'false'}
+                      title={`${a.stepId} (attempt ${a.attempt}) — ${a.status}${a.endLost ? '; when it ended was lost in a gap' : ''}`}
                       className={`absolute top-2 h-7 rounded text-[10px] leading-7 px-1 overflow-hidden whitespace-nowrap ${barTone(a.status)}${lightsAttempt(highlight, a.stepId, a.attempt) ? ' ring-2 ring-amber-500 z-10' : ''}`}
                       style={{ left, width }}
                     >
                       {a.stepId}
                       {a.attempt > 1 ? ` #${a.attempt}` : ''}
+                      {a.endLost && (
+                        <div
+                          data-testid="end-lost"
+                          className="absolute inset-0 bg-white/60"
+                        />
+                      )}
                       {a.endedAt === null &&
+                        !a.endLost &&
                         knownUntil !== null &&
                         knownUntil < now && (
                           <div

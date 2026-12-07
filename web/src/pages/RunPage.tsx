@@ -54,6 +54,12 @@ export function RunPage() {
   const stateRef = useRef(state)
   stateRef.current = state
   const socket = useRef<SocketHandle | null>(null)
+  // The run on screen, for answers that arrive after an await: one meant for
+  // a run the person has since left is dropped (F9 #4).
+  const runIdRef = useRef(runId)
+  runIdRef.current = runId
+  // Why the last "Start a run" did not start one (F9 #7).
+  const [startError, setStartError] = useState<string | null>(null)
 
   // Debug view (decisions.md O17): the event log and the scenario picker.
   // On with ?debug or the header toggle; the toggle is remembered.
@@ -130,6 +136,9 @@ export function RunPage() {
     setSelected(null)
     setRetryUi(new Map())
     const alive = { current: true }
+    // A function, not alive.current inline: TS narrows the property to true
+    // inside the loop, but the cleanup can flip it during any await.
+    const left = () => !alive.current
     void (async () => {
       // Snapshot first, then subscribe from where the snapshot sits
       // (decisions.md O4). Connecting in parallel made the first resume_from
@@ -141,6 +150,9 @@ export function RunPage() {
           snap = await fetchSnapshot(runId)
           break
         } catch (err) {
+          // The person has moved to another run: this answer is not theirs
+          // (F9 #5).
+          if (left()) return
           // No such run: retrying cannot help. Say so and stop (O20).
           if (err instanceof HttpError && err.status === 404) {
             setMissingRun(runId)
@@ -200,7 +212,18 @@ export function RunPage() {
     const failStep = debug
       ? SCENARIOS.find((s) => s.id === scenario)?.failStep
       : undefined
-    const id = await createRun(failStep)
+    let id: string
+    try {
+      id = await createRun(failStep)
+    } catch (err) {
+      setStartError(
+        err instanceof HttpError
+          ? `Could not start a run: the simulator answered ${err.status}.`
+          : 'Could not start a run: the simulator could not be reached.',
+      )
+      return
+    }
+    setStartError(null)
     openRun(id)
     await startRun(id)
   }, [debug, scenario])
@@ -210,10 +233,14 @@ export function RunPage() {
   // refusal shows the endpoint's message; no answer at all, "not sent".
   const onRetry = async (f: FailureView) => {
     if (!runId) return
+    const sentFor = runId
     const k = failureKey(f)
     setUi(k, { phase: 'sending' })
     try {
-      const res = await retryStep(runId, f.stepId, f.attempt)
+      const res = await retryStep(sentFor, f.stepId, f.attempt)
+      // Answered after the person switched runs: it belongs to the run it
+      // was sent for, not to the one on screen (F9 #4).
+      if (runIdRef.current !== sentFor) return
       if (res.ok) {
         setState((s) => applyRetryRequested(s, f.stepId, res.nextAttempt))
         setUi(k, { phase: 'sent', at: Date.now() })
@@ -221,7 +248,7 @@ export function RunPage() {
         setUi(k, { phase: 'refused', message: res.message })
       }
     } catch {
-      setUi(k, { phase: 'unsent' })
+      if (runIdRef.current === sentFor) setUi(k, { phase: 'unsent' })
     }
   }
 
@@ -296,6 +323,16 @@ export function RunPage() {
             Start a run
           </button>
         </header>
+
+        {startError && (
+          <p
+            data-testid="start-error"
+            role="alert"
+            className="rounded border border-rose-300 bg-rose-50 px-3 py-2 text-sm text-rose-900"
+          >
+            {startError}
+          </p>
+        )}
 
         {/* No run, nothing to be connected to (decisions.md O14). */}
         {runId && <Banner connection={selectConnection(state)} />}

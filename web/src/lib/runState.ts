@@ -14,6 +14,7 @@
 // straight into it.
 import type { GapFrame, LabEvent, Snapshot, StepError } from './types'
 import { DEVICES } from './types'
+import { z } from 'zod'
 import { GapFrameSchema, LabEventSchema, SnapshotSchema } from './schema'
 
 export type AttemptStatus = 'dispatched' | 'running' | 'done' | 'failed'
@@ -25,6 +26,19 @@ export interface Attempt {
   deviceId: string
   status: AttemptStatus
   refused: boolean
+  /**
+   * step.dispatched (or later) seen. A refusal alone is not one: the device
+   * was busy and the engine still holds the step pending (F9 #9).
+   */
+  dispatched: boolean
+  /**
+   * It ended, but when was lost in a gap: a later attempt of the step exists,
+   * and only a retry of a failed attempt makes one. `endedAt` stays null;
+   * `endBy` is the latest it can have ended (F9 #1).
+   */
+  endLost: boolean
+  /** With endLost: the next attempt's first known time, or null. */
+  endBy: number | null
   /** Epoch ms, or null while the instrument has not confirmed it started. */
   startedAt: number | null
   /** Epoch ms, or null while it is still running. Never guess this. */
@@ -74,6 +88,11 @@ export interface RunState {
   /** Every gap frame received. Never cleared: the loss is permanent. */
   gaps: readonly GapFrame[]
   /**
+   * Seqs of frames that carried a seq but did not parse as an event: a newer
+   * server's event type, say. Received, so they hold back nothing (F9 #2).
+   */
+  unreadable: ReadonlySet<number>
+  /**
    * The missing seq a reconnect was last requested for (O5). Kept in run
    * state, so a new run starts without it (code review #3).
    */
@@ -93,6 +112,7 @@ export function createRunState(): RunState {
     contiguous: 0,
     maxSeen: 0,
     gaps: [],
+    unreadable: new Set(),
     resyncedFor: null,
     transport: 'connecting',
     retryRequested: new Map(),
@@ -140,15 +160,43 @@ export function applySnapshot(state: RunState, input: unknown): RunState {
 
 /**
  * Fold in one frame off the socket. A frame is an event, a gap frame, or
- * something this client does not recognise, which is ignored: a newer server
- * may send frame types this code has never seen.
+ * something this client does not recognise: a newer server may send frame
+ * types this code has never seen. One of those that carries a seq still took
+ * that seq, so it is counted as received; anything else is ignored.
  */
 export function applyMessage(state: RunState, msg: unknown): RunState {
   const gap = GapFrameSchema.safeParse(msg)
   if (gap.success) return applyGap(state, gap.data)
   const event = LabEventSchema.safeParse(msg)
   if (event.success) return applyEvent(state, event.data)
+  const numbered = NumberedFrameSchema.safeParse(msg)
+  if (numbered.success) return applyUnreadable(state, numbered.data)
   return state
+}
+
+/** Just enough of a frame to know it took a seq, and whose run it is. */
+const NumberedFrameSchema = z.object({
+  seq: z.number().int().positive(),
+  run_id: z.string().optional(),
+})
+
+function applyUnreadable(
+  state: RunState,
+  f: z.infer<typeof NumberedFrameSchema>,
+): RunState {
+  if (state.base && f.run_id !== undefined && f.run_id !== state.base.run.id)
+    return state
+  if (state.events.has(f.seq) || state.unreadable.has(f.seq)) return state
+  return advance({
+    ...state,
+    unreadable: new Set(state.unreadable).add(f.seq),
+    maxSeen: Math.max(state.maxSeen, f.seq),
+  })
+}
+
+/** Received: an event, or a frame with that seq this client could not read. */
+function received(state: RunState, seq: number): boolean {
+  return state.events.has(seq) || state.unreadable.has(seq)
 }
 
 /** Whether a frame is a well-formed gap frame. Shared with RunPage. */
@@ -165,7 +213,7 @@ export function applyEvent(state: RunState, e: LabEvent): RunState {
   // Each run has its own seqs. An event for another run (F4) would collide
   // with ours by seq, so it is not ours to apply.
   if (state.base && e.run_id !== state.base.run.id) return state
-  if (state.events.has(e.seq)) return state
+  if (received(state, e.seq)) return state
   const events = new Map(state.events)
   events.set(e.seq, e)
   return advance({ ...state, events, maxSeen: Math.max(state.maxSeen, e.seq) })
@@ -208,7 +256,7 @@ function applyGap(state: RunState, g: GapFrame): RunState {
 /** Move `contiguous` forward over every seq now held. */
 function advance(state: RunState): RunState {
   let c = state.contiguous
-  while (state.events.has(c + 1)) c++
+  while (received(state, c + 1)) c++
   return c === state.contiguous ? state : { ...state, contiguous: c }
 }
 
@@ -249,9 +297,16 @@ export function selectTracks(state: RunState): Track[] {
  */
 export function selectAxisEnd(state: RunState): number | null {
   const attempts = derive(state).attempts
-  if (attempts.length === 0 || attempts.some((a) => a.endedAt === null))
+  // An attempt whose end was lost in a gap is closed, not open (F9 #1).
+  if (
+    attempts.length === 0 ||
+    attempts.some((a) => a.endedAt === null && !a.endLost)
+  )
     return null
-  return Math.max(...attempts.map((a) => a.endedAt!))
+  const ends = attempts.flatMap((a) =>
+    a.endedAt !== null ? [a.endedAt] : a.endBy !== null ? [a.endBy] : [],
+  )
+  return ends.length > 0 ? Math.max(...ends) : null
 }
 
 /** One failed attempt, as the failure surface shows it (decisions.md O16). */
@@ -398,6 +453,8 @@ function heldUpBy(state: RunState, stepId: string): string[] {
 function latestAttempts(attempts: Attempt[]): Map<string, Attempt> {
   const latest = new Map<string, Attempt>()
   for (const a of attempts) {
+    // Refused but not dispatched: nothing has been sent yet (F9 #9).
+    if (!a.dispatched) continue
     const seen = latest.get(a.stepId)
     if (!seen || a.attempt > seen.attempt) latest.set(a.stepId, a)
   }
@@ -547,7 +604,7 @@ function describeLost(state: RunState): string {
   const lost = new Set<number>()
   for (const g of state.gaps)
     for (let seq = g.from + 1; seq < g.earliest; seq++)
-      if (!state.events.has(seq)) lost.add(seq)
+      if (!received(state, seq)) lost.add(seq)
   const seqs = [...lost].sort((a, b) => a - b)
   if (seqs.length === 0) return 'part of the stream'
   const ranges: string[] = []
@@ -633,6 +690,9 @@ function derive(state: RunState): Derived {
         deviceId: st.device_id,
         status: asStatus(st.status),
         refused: false,
+        dispatched: true,
+        endLost: false,
+        endBy: null,
         startedAt: toMs(st.started_at),
         endedAt: toMs(st.ended_at),
         error: st.status === 'failed' ? st.error : null,
@@ -652,6 +712,7 @@ function derive(state: RunState): Derived {
       }
       merge(attempts, e)
     }
+    closeReplaced(attempts, latest)
     return {
       attempts: [...attempts.values()],
       runStatus: afterRetry(runStatus, attempts),
@@ -697,11 +758,15 @@ function merge(attempts: Map<string, Attempt>, e: LabEvent): void {
     deviceId: e.device_id,
     status: 'dispatched',
     refused: false,
+    dispatched: false,
+    endLost: false,
+    endBy: null,
     startedAt: null,
     endedAt: null,
     error: null,
   }
   const at = Date.parse(e.at)
+  if (e.type !== 'step.refused') a.dispatched = true
   switch (e.type) {
     case 'step.dispatched':
       break
@@ -726,6 +791,31 @@ function merge(attempts: Map<string, Attempt>, e: LabEvent): void {
       return
   }
   attempts.set(k, a)
+}
+
+/**
+ * An attempt with no end, of a step that has a later attempt, ended: only a
+ * retry of a failed attempt makes a new one, so it failed. Its end fell in a
+ * gap. Left open, it was drawn running to now forever (F9 #1). `snapLatest`
+ * is the attempt the snapshot speaks for, per step.
+ */
+function closeReplaced(
+  attempts: Map<string, Attempt>,
+  snapLatest: Map<string, number>,
+): void {
+  const all = [...attempts.values()]
+  for (const a of all) {
+    if (a.endedAt !== null) continue
+    const later = all
+      .filter((b) => b.stepId === a.stepId && b.attempt > a.attempt)
+      .sort((x, y) => x.attempt - y.attempt)
+    if (later.length === 0 && (snapLatest.get(a.stepId) ?? 0) <= a.attempt)
+      continue
+    raise(a, 'failed')
+    a.endLost = true
+    const next = later[0]
+    a.endBy = next ? (next.startedAt ?? next.endedAt) : null
+  }
 }
 
 function raise(a: Attempt, s: AttemptStatus): void {

@@ -35,9 +35,17 @@ test('retrying an incubator failure: requested, then dispatched, then history', 
   page,
 }) => {
   const card = await failRun(page, 'warm_reagent_plate')
+  // The engine can dispatch within one 100 ms tick of the 202, so the window
+  // between them is too short to catch here (runState.failures.test.ts covers
+  // it). Hold the answer instead: while it is in flight the button is
+  // disabled, so a second click cannot send a second request.
+  await page.route('**/steps/*/retry', async (route) => {
+    await new Promise((r) => setTimeout(r, 1_000))
+    await route.continue()
+  })
   await card.getByTestId('retry-button').click()
-  // Between the 202 and step.dispatched the button stays disabled.
   await expect(card.getByTestId('retry-button')).toBeDisabled()
+  await expect(card.getByTestId('retry-button')).toHaveText('Requesting…')
   // Then the stream confirms it: the failure is history, attempt 2 runs.
   const history = page.locator(
     '[data-testid="failure-history"][data-step="warm_reagent_plate"][data-attempt="1"]',

@@ -59,13 +59,20 @@ test('choosing a run in the rail opens it', async ({ page }) => {
 // Answers that arrive after the person has moved to another run belong to the
 // run they were asked for (code review F9 #4, #5).
 test.describe('answers that arrive after switching runs', () => {
+  /** Start an incubator failure and wait for that run, not the previous one, to block. */
   async function blockedRun(page: Page): Promise<string> {
+    const before = new URL(page.url()).searchParams.get('run')
     await page.getByTestId('scenario').selectOption('warm_reagent_plate')
     await page.getByTestId('start-run').click()
-    await expect(page.getByTestId('run-status')).toContainText('blocked', {
-      timeout: 45_000,
-    })
-    return new URL(page.url()).searchParams.get('run')!
+    await expect
+      .poll(() => new URL(page.url()).searchParams.get('run'))
+      .not.toBe(before)
+    const id = new URL(page.url()).searchParams.get('run')!
+    await expect(page.getByTestId('run-status')).toContainText(
+      `${id} — blocked`,
+      { timeout: 45_000 },
+    )
+    return id
   }
 
   test("a retry's answer stays with the run it was sent for", async ({

@@ -69,7 +69,12 @@ func (s *Server) listRuns(w http.ResponseWriter, _ *http.Request) {
 	s.mu.Lock()
 	out := make([]map[string]string, 0, len(s.order))
 	for _, id := range s.order {
-		out = append(out, map[string]string{"id": id, "status": s.runs[id].Status})
+		// The engine writes Status under the run's own lock (F9 #3).
+		r := s.runs[id]
+		r.Mu.Lock()
+		status := r.Status
+		r.Mu.Unlock()
+		out = append(out, map[string]string{"id": id, "status": status})
 	}
 	s.mu.Unlock()
 	writeJSON(w, http.StatusOK, map[string]any{"runs": out})
@@ -96,11 +101,14 @@ func (s *Server) createRun(w http.ResponseWriter, req *http.Request) {
 		})
 		return
 	}
+	// FAIL_STEP is the operator's setting: a value naming no step is a run
+	// with no failure, as before P7. Only a caller's fail_step is checked
+	// (F9 #7).
 	failAt := s.cfg.FailStep
 	if body.FailStep != nil {
 		failAt = *body.FailStep
 	}
-	if failAt != "" && !inWorkflow(defaultWorkflow, failAt) {
+	if body.FailStep != nil && failAt != "" && !inWorkflow(defaultWorkflow, failAt) {
 		writeJSON(w, http.StatusBadRequest, map[string]string{
 			"error":   "unknown_step",
 			"message": "fail_step must be a step of the workflow, or empty for a clean run.",
