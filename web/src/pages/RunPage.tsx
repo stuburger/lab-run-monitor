@@ -5,12 +5,15 @@ import { Banner } from '../components/Banner'
 import { Timeline } from '../pages/Timeline'
 import { EventLog } from '../pages/EventLog'
 import { SCENARIOS } from '../lib/scenarios'
-import { createRun, fetchSnapshot, startRun } from '../lib/api'
+import { createRun, fetchSnapshot, retryStep, startRun } from '../lib/api'
+import { Failures, failureKey } from '../pages/Failures'
+import type { RetryUi } from '../pages/Failures'
 import { connect } from '../lib/socket'
 import type { SocketHandle } from '../lib/socket'
 import {
   applyMessage,
   applyResync,
+  applyRetryRequested,
   applySnapshot,
   applyTransport,
   createRunState,
@@ -18,12 +21,13 @@ import {
   selectAxisEnd,
   selectBeingUpdated,
   selectConnection,
+  selectFailures,
   selectResyncDue,
   selectResumeFrom,
   selectRunStatus,
   selectTracks,
 } from '../lib/runState'
-import type { RunState } from '../lib/runState'
+import type { FailureView, RunState } from '../lib/runState'
 
 export function RunPage() {
   const [state, setState] = useState<RunState>(createRunState)
@@ -55,6 +59,13 @@ export function RunPage() {
   const [scenario, setScenario] = useState('default')
   const [highlight, setHighlight] = useState<string | null>(null)
 
+  // The failure surface (O15, O16): which card a bar click selected, and what
+  // each retry request is doing. Keyed by step#attempt, reset per run.
+  const [selected, setSelected] = useState<string | null>(null)
+  const [retryUi, setRetryUi] = useState<ReadonlyMap<string, RetryUi>>(new Map())
+  const setUi = (k: string, ui: RetryUi) =>
+    setRetryUi((m) => new Map(m).set(k, ui))
+
   // When the screen stopped being updated, for the washed-out end of a
   // running bar (decisions.md O11). Kept here: runState has no clock.
   const beingUpdated = selectBeingUpdated(state)
@@ -75,6 +86,8 @@ export function RunPage() {
     // previous run's log would make every new event look like a duplicate.
     stateRef.current = createRunState()
     setState(stateRef.current)
+    setSelected(null)
+    setRetryUi(new Map())
     const alive = { current: true }
     void (async () => {
       // Snapshot first, then subscribe from where the snapshot sits
@@ -144,6 +157,26 @@ export function RunPage() {
     await startRun(id)
   }, [debug, scenario])
 
+  // O15: nothing confirms a retry except the stream. A 202 marks the step
+  // "retry requested" until step.dispatched for next_attempt arrives; a
+  // refusal shows the endpoint's message; no answer at all, "not sent".
+  const onRetry = async (f: FailureView) => {
+    if (!runId) return
+    const k = failureKey(f)
+    setUi(k, { phase: 'sending' })
+    try {
+      const res = await retryStep(runId, f.stepId, f.attempt)
+      if (res.ok) {
+        setState((s) => applyRetryRequested(s, f.stepId, res.nextAttempt))
+        setUi(k, { phase: 'sent', at: Date.now() })
+      } else {
+        setUi(k, { phase: 'refused', message: res.message })
+      }
+    } catch {
+      setUi(k, { phase: 'unsent' })
+    }
+  }
+
   const tracks = selectTracks(state)
   const t0 = tracks
     .flatMap((t) => t.attempts.map((a) => a.startedAt))
@@ -195,6 +228,14 @@ export function RunPage() {
       {/* No run, nothing to be connected to (decisions.md O14). */}
       {runId && <Banner connection={selectConnection(state)} />}
 
+      <Failures
+        failures={selectFailures(state)}
+        now={now}
+        selected={selected}
+        retryUi={retryUi}
+        onRetry={(f) => void onRetry(f)}
+      />
+
       <Timeline
         tracks={tracks}
         now={now}
@@ -203,6 +244,7 @@ export function RunPage() {
         axisEnd={selectAxisEnd(state)}
         highlight={debug ? highlight : null}
         onHover={debug ? setHighlight : undefined}
+        onSelect={setSelected}
       />
 
       {debug && (

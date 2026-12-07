@@ -79,6 +79,11 @@ export interface RunState {
    */
   resyncedFor: number | null
   transport: Transport
+  /**
+   * Retries the endpoint accepted (202) that the stream has not confirmed
+   * yet: step id -> the attempt it will dispatch (decisions.md O15).
+   */
+  retryRequested: ReadonlyMap<string, number>
 }
 
 export function createRunState(): RunState {
@@ -90,7 +95,28 @@ export function createRunState(): RunState {
     gaps: [],
     resyncedFor: null,
     transport: 'connecting',
+    retryRequested: new Map(),
   }
+}
+
+/**
+ * Record a retry the endpoint accepted: the step shows "retry requested"
+ * until the stream shows `nextAttempt` (decisions.md O15). Nothing but the
+ * stream confirms a retry, so this only marks the wait. A request for an
+ * attempt the stream has already shown changes nothing.
+ */
+export function applyRetryRequested(
+  state: RunState,
+  stepId: string,
+  nextAttempt: number,
+): RunState {
+  const seen = derive(state).attempts.some(
+    (a) => a.stepId === stepId && a.attempt >= nextAttempt,
+  )
+  if (seen || state.retryRequested.get(stepId) === nextAttempt) return state
+  const retryRequested = new Map(state.retryRequested)
+  retryRequested.set(stepId, nextAttempt)
+  return { ...state, retryRequested }
 }
 
 /**
@@ -226,6 +252,82 @@ export function selectAxisEnd(state: RunState): number | null {
   if (attempts.length === 0 || attempts.some((a) => a.endedAt === null))
     return null
   return Math.max(...attempts.map((a) => a.endedAt!))
+}
+
+/** One failed attempt, as the failure surface shows it (decisions.md O16). */
+export interface FailureView {
+  stepId: string
+  attempt: number
+  deviceId: string
+  /** Epoch ms of step.failed. */
+  failedAt: number | null
+  /** Machine-readable, e.g. SETPOINT_NOT_REACHED. */
+  code: string
+  /** The instrument's own sentence. */
+  detail: string
+  /** False when retrying cannot succeed (an expired calibration). */
+  retryable: boolean
+  /** Exactly as the instrument sent it; keys differ per instrument and fault. */
+  context: Record<string, unknown>
+  /** A later attempt of the same step exists: history, nothing to act on. */
+  superseded: boolean
+  /** The step's latest attempt, which for history says how the retry went. */
+  latest: { attempt: number; status: AttemptStatus }
+  /** What the screen offers. */
+  action: 'retry' | 'retry-requested' | 'none'
+  /** The attempt an accepted retry will dispatch, while action is retry-requested. */
+  nextAttempt?: number
+}
+
+/**
+ * Every failed attempt, actionable ones first (decisions.md O16). Only the
+ * latest attempt of a step can be acted on; a failure that was retried is
+ * history. Between an accepted retry and its dispatch the action is
+ * `retry-requested` (O15).
+ */
+export function selectFailures(state: RunState): FailureView[] {
+  return cached(failureCache, state, () => {
+    const attempts = derive(state).attempts
+    const latest = new Map<string, Attempt>()
+    for (const a of attempts) {
+      const seen = latest.get(a.stepId)
+      if (!seen || a.attempt > seen.attempt) latest.set(a.stepId, a)
+    }
+    const out: FailureView[] = []
+    for (const a of attempts) {
+      if (a.status !== 'failed' || !a.error) continue
+      const last = latest.get(a.stepId)!
+      const superseded = last.attempt > a.attempt
+      const requested = state.retryRequested.get(a.stepId)
+      const waiting = !superseded && requested !== undefined && requested > a.attempt
+      out.push({
+        stepId: a.stepId,
+        attempt: a.attempt,
+        deviceId: a.deviceId,
+        failedAt: a.endedAt,
+        code: a.error.code,
+        detail: a.error.detail,
+        retryable: a.error.retryable,
+        context: a.error.context ?? {},
+        superseded,
+        latest: { attempt: last.attempt, status: last.status },
+        action: superseded
+          ? 'none'
+          : waiting
+            ? 'retry-requested'
+            : a.error.retryable
+              ? 'retry'
+              : 'none',
+        ...(waiting ? { nextAttempt: requested } : {}),
+      })
+    }
+    return out.sort(
+      (x, y) =>
+        Number(x.superseded) - Number(y.superseded) ||
+        (y.failedAt ?? 0) - (x.failedAt ?? 0) ||
+        y.attempt - x.attempt,
+    )
+  })
 }
 
 export function selectRunStatus(state: RunState): string {
@@ -534,6 +636,7 @@ function byTime(a: Attempt, b: Attempt): number {
 // RunPage re-renders every 250ms and must not re-derive each time.
 const deriveCache = new WeakMap<RunState, Derived>()
 const trackCache = new WeakMap<RunState, Track[]>()
+const failureCache = new WeakMap<RunState, FailureView[]>()
 const connectionCache = new WeakMap<RunState, Connection>()
 
 function cached<T>(

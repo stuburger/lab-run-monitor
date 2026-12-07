@@ -335,7 +335,7 @@ Implemented in `selectConnection`, most serious first:
 - Tests: `runState.connection.test.ts`.
 
 ### O15. Between a 202 from the retry endpoint and the `step.dispatched` that confirms it, what does the screen show, and what if the dispatch never comes?
-**Accepted 2026-12-07.** Tests written; not implemented yet.
+**Accepted and implemented 2026-12-07.**
 - While the request is in flight the button reads "Requesting…", disabled.
 - On 202 the card says "Retry requested: waiting for attempt n to start",
   button disabled, until `step.dispatched` for `next_attempt` arrives; then
@@ -348,7 +348,7 @@ Implemented in `selectConnection`, most serious first:
   `next_attempt`; the 10 s clock lives in `RunPage` (runState has no clock).
 
 ### O16. Where do failures live on screen, which are still actionable after a retry, and what does the screen offer instead of a button when `retryable` is false?
-**Accepted 2026-12-07.** Tests written; not implemented yet.
+**Accepted and implemented 2026-12-07.**
 - A Failures panel above the timeline, one card per failed step; clicking a
   red bar scrolls to its card. Not chosen: a popover on the bar (you must
   know to click it); a detail drawer (a step before you learn why).
@@ -365,6 +365,13 @@ Implemented in `selectConnection`, most serious first:
 - `selectFailures(state)` returns what each card needs, including the action:
   `retry`, `retry-requested` or `none`.
 - Not built: retry-all, acknowledging or dismissing a failure, notifications.
+- Implemented: `selectFailures`, `applyRetryRequested` (`runState.ts`);
+  `retryStep` returns `{ok, nextAttempt}` or `{ok: false, error, message}`,
+  parsed with Zod; `Failures.tsx`; `Timeline` takes `onSelect`.
+- Tests: `runState.failures.test.ts` (15), `api.test.ts` ("retryStep", 4),
+  `e2e/failures.spec.ts` (6: incubator card and retry, plate reader report,
+  liquid handler keys, bar selects card, clean run has no panel). Passing.
+  The 10 s message and refusals were not exercised end to end.
 
 ### O18. Once a run is blocked or completed, should the timeline's axis keep following `now`?
 **Accepted and implemented 2026-12-07.** No. The axis follows `now` only

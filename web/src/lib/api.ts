@@ -2,7 +2,13 @@
 // status throws, and a body is validated against its schema rather than cast,
 // so a caller never mistakes an error body for data (code review #4).
 import type { z } from 'zod'
-import { CreatedRunSchema, RunListSchema, SnapshotSchema } from './schema'
+import {
+  CreatedRunSchema,
+  RetryAcceptedSchema,
+  RetryRefusedSchema,
+  RunListSchema,
+  SnapshotSchema,
+} from './schema'
 import type { Snapshot } from './types'
 
 const BASE = import.meta.env.VITE_SIM_URL ?? 'http://localhost:5002'
@@ -45,21 +51,39 @@ export async function fetchSnapshot(id: string): Promise<Snapshot> {
   return read(r, SnapshotSchema)
 }
 
+/** What the endpoint said about a retry (decisions.md O12, O15). */
+export type RetryResult =
+  | { ok: true; nextAttempt: number }
+  | { ok: false; error: string; message: string }
+
 /**
  * Ask for a failed step to run again. `attempt` is the attempt that failed:
  * sending it makes the request safe to repeat (a second identical call gets
  * the same 202). 202 means accepted, not done -- the stream confirms it.
+ * Throws only when the request never reached the server.
  */
 export async function retryStep(
   runId: string,
   stepId: string,
   attempt: number,
-): Promise<Response> {
-  return fetch(`${BASE}/runs/${runId}/steps/${stepId}/retry`, {
+): Promise<RetryResult> {
+  const r = await fetch(`${BASE}/runs/${runId}/steps/${stepId}/retry`, {
     method: 'POST',
     headers: { 'Content-Type': 'application/json' },
     body: JSON.stringify({ attempt }),
   })
+  const body: unknown = await r.json().catch(() => null)
+  const accepted = RetryAcceptedSchema.safeParse(body)
+  if (r.status === 202 && accepted.success)
+    return { ok: true, nextAttempt: accepted.data.next_attempt }
+  const refused = RetryRefusedSchema.safeParse(body)
+  if (refused.success)
+    return { ok: false, error: refused.data.error, message: refused.data.message }
+  return {
+    ok: false,
+    error: 'unexpected_response',
+    message: `The simulator answered HTTP ${r.status} with a body this screen does not understand.`,
+  }
 }
 
 export function wsURL(runId: string, resumeFrom: number): string {

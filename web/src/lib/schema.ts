@@ -80,3 +80,17 @@ export const CreatedRunSchema = z.object({ id: z.string() })
 export const RunListSchema = z.object({
   runs: z.array(z.object({ id: z.string(), status: z.string() })),
 })
+
+/** 202 from POST /runs/{id}/steps/{step}/retry (decisions.md O12). */
+export const RetryAcceptedSchema = z.object({
+  run_id: z.string(),
+  step_id: z.string(),
+  next_attempt: z.number().int(),
+  status: z.string(),
+})
+
+/** Every refusal from the retry endpoint: a code for code, a sentence for people. */
+export const RetryRefusedSchema = z.object({
+  error: z.string(),
+  message: z.string(),
+})

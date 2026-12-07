@@ -23,6 +23,7 @@ export function Timeline({
   axisEnd = null,
   highlight = null,
   onHover,
+  onSelect,
 }: {
   tracks: Track[]
   now: number
@@ -35,6 +36,8 @@ export function Timeline({
   highlight?: string | null
   /** Called with the hovered bar's `step#attempt`, or null on leave. */
   onHover?: (key: string | null) => void
+  /** Called with a clicked bar's `step#attempt` (O16: select its failure). */
+  onSelect?: (key: string) => void
 }) {
   const origin = t0 ?? now
   // O18: nothing open, nothing moving: the axis stops at the last end.
@@ -98,6 +101,7 @@ export function Timeline({
                       data-highlighted={highlight === `${a.stepId}#${a.attempt}` ? 'true' : 'false'}
                       onMouseEnter={onHover && (() => onHover(`${a.stepId}#${a.attempt}`))}
                       onMouseLeave={onHover && (() => onHover(null))}
+                      onClick={onSelect && (() => onSelect(`${a.stepId}#${a.attempt}`))}
                       title={`${a.stepId} (attempt ${a.attempt}) — ${a.status}`}
                       className={`absolute top-2 h-7 rounded text-[10px] leading-7 px-1 overflow-hidden whitespace-nowrap ${barTone(a.status)}${highlight === `${a.stepId}#${a.attempt}` ? ' ring-2 ring-amber-500 z-10' : ''}`}
                       style={{ left, width }}
