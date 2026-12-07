@@ -49,6 +49,19 @@ provided. New tests parse the fixture with the schema.
 
 ---
 
+### P6. Is the deliverable the working app, or the app and its documentation?
+**Accepted 2026-12-07.** Both, with the documentation as a primary output,
+not a by-product.
+- The reference artifact (screens, sequence diagrams as built and original,
+  decision records, vocabulary) and this file are what I study before an
+  interview, what I would share with a team to spread the knowledge, and
+  what I come back to when I need to remember why a choice was made.
+- Consequence: every decision updates the code, `decisions.md`, the
+  artifact's decision record and its As built diagrams together.
+- `NOTES.md` states this as a goal of the submission.
+
+---
+
 ## Stream (`simulator/stream.go`, `ws.go`)
 
 ### O1. When the replay buffer is full, should `Publish` evict the oldest event, grow the buffer, or wait for room?
@@ -355,3 +368,19 @@ all are fixed:
 7. `RunPage` had its own looser gap-frame check. It now uses `isGapFrame`
    from `runState`, a Zod schema.
 8. The retry body accepted trailing data. Now 400 `bad_request`.
+
+---
+
+## To do before submission
+
+- [ ] `NOTES.md`: time spent (first commit 2026-12-02; track effort, not
+      calendar time); the four questions; feedback on the exercise; the
+      documentation goal (P6); what went beyond the four rungs and why; every
+      change to provided code and why.
+- [ ] `ai/`: export the AI conversations, or link them from `NOTES.md`.
+- [ ] Restructure the reference artifact so it reads as documentation and an
+      ADR (keep decisions, tabs and screens; reorganise around them).
+- [ ] Restyle the artifact after automata.tech's visual language (palette,
+      type, spacing). Not their logo or name as branding: the page is mine,
+      about their exercise, and must not pass as theirs.
+- [ ] Decide or explicitly defer F7, O11, O13.

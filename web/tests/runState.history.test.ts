@@ -96,6 +96,46 @@ describe('snapshot against the log (O8)', () => {
     'blocked',
   )
 
+  // http.go reads Watermark() before taking Mu, so a snapshot can already
+  // reflect events above its seq (d-race). Replaying them must change nothing.
+  test('a snapshot ahead of its own seq, then the events it already reflects, matches in-order delivery', () => {
+    const row = (
+      id: string,
+      device: string,
+      status: string,
+      started: string | null,
+      ended: string | null,
+    ) => ({
+      id,
+      device_id: device,
+      depends_on: null,
+      status,
+      attempt: 1,
+      started_at: started,
+      ended_at: ended,
+      error: null,
+    })
+    // seq 3, but the rows already show the dispatches of seq 4 and 5
+    const ahead = snapshot(3, [
+      row(
+        'fill_sample_plate',
+        'liquid-handler-1',
+        'done',
+        CLEAN[1]!.at,
+        CLEAN[2]!.at,
+      ),
+      row('incubate_samples', 'incubator-1', 'dispatched', null, null),
+      row('fill_reagent_plate', 'liquid-handler-1', 'dispatched', null, null),
+    ])
+    const fromSnapshot = fold(
+      CLEAN.slice(3, 8),
+      applySnapshot(createRunState(), ahead),
+    )
+    expect(selectTracks(fromSnapshot)).toEqual(
+      selectTracks(fold(CLEAN.slice(0, 8))),
+    )
+  })
+
   test('an older snapshot arriving after newer events changes nothing', () => {
     const s = applySnapshot(fold(CLEAN.slice(0, 20)), warm2Done)
     expect(applySnapshot(s, snapshot(3, []))).toBe(s)

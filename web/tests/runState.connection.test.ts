@@ -284,4 +284,25 @@ describe('snapshot refetch after a gap (O10)', () => {
     expect(find(s, 'fill_buffer_plate', 1)?.startedAt).not.toBeNull()
     expect(selectConnection(s).status).toBe('gap')
   })
+  // s-gap-retry: the failure, run.blocked, the retry and attempt 2 all fell in
+  // the gap. The screen must say so, and must not claim attempt 1 ended.
+  test('a gap that swallowed a failure and its retry is admitted, and the retry is repaired', () => {
+    const missed = fold(
+      [
+        ...CLEAN.slice(0, 16),
+        { type: 'gap', from: 16, earliest: 22 },
+        ...CLEAN.filter((e) => e.seq >= 22 && e.seq <= 24),
+      ],
+      open(),
+    )
+    expect(selectConnection(missed).note).toMatch(/events 17–21/)
+    expect(find(missed, 'warm_reagent_plate', 1)?.endedAt).toBeNull()
+    expect(find(missed, 'warm_reagent_plate', 2)).toBeUndefined()
+    expect(find(missed, 'combine', 1)?.status).toBe('done')
+
+    const s = applySnapshot(missed, snapshotAt(24))
+    expect(find(s, 'warm_reagent_plate', 2)?.status).toBe('done')
+    expect(find(s, 'warm_reagent_plate', 1)?.endedAt).toBeNull()
+    expect(selectConnection(s).status).toBe('gap')
+  })
 })
