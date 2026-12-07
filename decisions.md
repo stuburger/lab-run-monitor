@@ -37,6 +37,18 @@ New tests do the same. Revisit if a case cannot be derived.
 
 ---
 
+### P5. Validate data from the wire with Zod, or check it by hand and cast?
+**Accepted 2026-12-07.** Zod. `web/src/lib/schema.ts` holds one schema per
+wire shape (event, gap frame, snapshot, POST/GET /runs), each annotated
+`z.ZodType<Interface>` against `types.ts`, so `tsc` fails if they drift.
+`applyMessage` and `applySnapshot` `safeParse` their input; `api.ts` throws
+on a non-OK status and parses every body. No `as` casts remain in `src/`.
+Unknown fields are stripped, not rejected, so a newer server stays readable.
+The provided `runState.replay.test.ts` still casts its fixture; left as
+provided. New tests parse the fixture with the schema.
+
+---
+
 ## Stream (`simulator/stream.go`, `ws.go`)
 
 ### O1. When the replay buffer is full, should `Publish` evict the oldest event, grow the buffer, or wait for room?
@@ -73,11 +85,13 @@ New tests do the same. Revisit if a case cannot be derived.
 - Consequences: reuses the resume path that already has to exist. Few readers
   per run (a tab, perhaps a script), so mass reconnects are not a concern.
   `cancel` must tolerate a channel the stream already closed.
-- Implemented 2026-12-06. Detail settled while implementing: each
-  subscriber channel holds `max(bufSize, 256)` events. At least `bufSize`, so
-  a subscriber is never dropped while the buffer could still replay what it
-  is missing. At least 256, so a tiny buffer (`REPLAY_BUFFER_SIZE=2`) does not
-  disconnect healthy viewers on every burst of events from one tick.
+- Implemented 2026-12-06. Each subscriber channel holds 256 events
+  (`minSubSize`): enough that a tick's burst never disconnects a healthy
+  viewer. First implemented as `max(bufSize, 256)` "so a subscriber is never
+  dropped while the buffer could still replay what it is missing"; the code
+  review showed that reasoning backwards. A subscriber dropped early resumes
+  from the buffer and loses nothing, while a channel the size of the buffer
+  costs that much memory per viewer. Corrected 2026-12-07.
 - Tests: `TestStalledSubscriberIsClosed` (rewritten to be deterministic: the
   healthy subscriber is drained after each publish), provided
   `TestOneStalledViewerDoesNotBreakTheRun`. Passing.
@@ -321,3 +335,23 @@ Not fixed. Options: the server treats `resume_from` above its watermark as
 a client from another life and says so (a frame, or a close code); and/or
 `RunPage` resets on every Start, not only on a new id. In production, run
 ids are unique, so only the first applies.
+
+### F8. Code review, 2026-12-07
+`/code-review` over `main...HEAD` found eight issues. Each has a test, and
+all are fixed:
+1. A snapshot taken between a retry claim and its dispatch dropped the failed
+   attempt (O8 edge). `derive` treats a `pending` row whose attempt has a
+   logged failure as a claimed retry.
+2. The old socket's close reported into the next run's state. `close()` now
+   detaches handlers.
+3. The "reconnect once per missing seq" guard leaked across runs. It moved
+   into `RunState` (`applyResync`, `selectResyncDue`).
+4. An error response was applied as a snapshot and crashed the page.
+   `fetchSnapshot` throws on non-OK and validates (P5); `applySnapshot`
+   ignores anything that is not a snapshot.
+5. The gap note overstated what was lost and described only the first gap.
+   Every gap frame is kept; only seqs never received are named.
+6. Subscriber channels scaled with the buffer (see O2).
+7. `RunPage` had its own looser gap-frame check. It now uses `isGapFrame`
+   from `runState`, a Zod schema.
+8. The retry body accepted trailing data. Now 400 `bad_request`.
